@@ -29,7 +29,7 @@ function loadClientWithDom(modules = {}, doc = null) {
     if (id === 'react') return { createElement: () => null }
     throw new Error(`unexpected require(${id})`)
   }
-  return { id: registered.id, plugin: registered.factory(require) }
+  return { id: registered.id, plugin: registered.factory(require), meta: registered.meta }
 }
 
 function createReactStub(states = []) {
@@ -65,7 +65,7 @@ test('git-changes client loads, registers slots and locales, and exposes interna
     addEventListener() {},
     removeEventListener() {},
   }
-  const { id, plugin } = loadClientWithDom({ react }, doc)
+  const { id, plugin, meta } = loadClientWithDom({ react }, doc)
   assert.equal(id, 'dsh-git-changes')
   assert.equal(typeof plugin.apply, 'function')
   assert.deepEqual([...plugin.inject], ['slots', 'locale', 'sidebarRight', 'remote', 'remote:forgePanel'])
@@ -119,7 +119,9 @@ test('git-changes client loads, registers slots and locales, and exposes interna
     Object.keys(locales.get('gitChanges:en')).toSorted(),
     Object.keys(locales.get('gitChanges:zh')).toSorted(),
   )
-  assert.equal(appended.length, 1)
+  assert.equal(appended.length, 0)
+  assert.equal(typeof meta, 'function')
+  assert.match(meta().stylesheets['client.css'].text(), /\.dgc-anchor/)
   assert.equal(registeredSlots.length, 1)
   assert.equal(registeredSlots[0].options.name, 'conversation.composer.dock')
   assert.equal(registeredSlots[0].options.id, 'git-changes')

@@ -341,16 +341,52 @@ window.__ModuleLoader__.load({
           return () => { offs.forEach(off => { try { off() } catch {} }); window.removeEventListener('focus', refreshConfig) }
         }, 'auto-review-model: chip data')
 
-        function useReviewLog(sessionId, enabled, live) {
-          const [log, setLog] = React.useState({ status: 'loading', entries: [] })
+        const LOG_CHANNEL = 'dsh-auto-review-model-log'
+        const LOG_POLL_MS = 3_000
+        const LOG_WAKE_THROTTLE_MS = 15_000
+
+        function useReviewLog(sessionId, enabled, live, running) {
+          const [log, setLog] = React.useState({ sessionId: null, status: 'loading', entries: [] })
+          const controlRef = React.useRef({ fetchLog: null, applyEntries: null })
+          const prevRunningRef = React.useRef(running)
+
           React.useEffect(() => {
-            setLog({ status: 'loading', entries: [] })
-            if (!enabled || !sessionId) return undefined
+            if (!enabled || !sessionId) {
+              controlRef.current = { fetchLog: null, applyEntries: null }
+              setLog(prev => (prev.sessionId === null && prev.status === 'loading' && prev.entries.length === 0
+                ? prev
+                : { sessionId: null, status: 'loading', entries: [] }))
+              return undefined
+            }
+            setLog(prev => (prev.sessionId === sessionId ? prev : { sessionId, status: 'loading', entries: [] }))
             const controller = new AbortController()
             let lastFetchedAt = 0
-            const fetchLog = (force = false) => {
-              if (!force && Date.now() - lastFetchedAt < 15_000) return
+            let inflight = false
+            let pendingForce = false
+            let seq = 0
+            let channel = null
+            if (typeof BroadcastChannel === 'function') {
+              try { channel = new BroadcastChannel(LOG_CHANNEL) } catch {}
+            }
+            const applyEntries = (entries, broadcast = false) => {
+              if (!Array.isArray(entries)) return
+              pendingForce = false
+              seq += 1
               lastFetchedAt = Date.now()
+              setLog({ sessionId, status: 'ready', entries })
+              if (broadcast && channel) {
+                try { BroadcastChannel.prototype.postMessage.call(channel, { sessionId, entries }) } catch {}
+              }
+            }
+            const fetchLog = (force = false, queue = false) => {
+              if (inflight) {
+                if (queue) pendingForce = true
+                return
+              }
+              if (!force && Date.now() - lastFetchedAt < LOG_WAKE_THROTTLE_MS) return
+              inflight = true
+              lastFetchedAt = Date.now()
+              const reqSeq = ++seq
               fetch(`auto-review-model/log?session=${encodeURIComponent(sessionId)}`, {
                 headers: { accept: 'application/json' },
                 cache: 'no-store',
@@ -358,27 +394,29 @@ window.__ModuleLoader__.load({
               })
                 .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
                 .then(data => {
-                  if (!controller.signal.aborted && data && Array.isArray(data.entries)) {
-                    setLog({ status: 'ready', entries: data.entries })
+                  if (!controller.signal.aborted && reqSeq === seq && data && Array.isArray(data.entries)) {
+                    setLog({ sessionId, status: 'ready', entries: data.entries })
                   }
                 })
                 .catch(() => {
-                  if (!controller.signal.aborted) setLog(l => (l.status === 'ready' ? l : { ...l, status: 'unavailable' }))
+                  if (!controller.signal.aborted && reqSeq === seq) {
+                    setLog(l => (l.sessionId === sessionId && l.status === 'ready' ? l : { sessionId, status: 'unavailable', entries: [] }))
+                  }
+                })
+                .finally(() => {
+                  inflight = false
+                  if (pendingForce && !controller.signal.aborted) {
+                    pendingForce = false
+                    fetchLog(true)
+                  }
                 })
             }
-            if (live) {
-              const es = new EventSource(`auto-review-model/log/events?session=${encodeURIComponent(sessionId)}`)
-              es.addEventListener('message', e => {
-                let data = null
-                try { data = JSON.parse(e.data) } catch {}
-                if (data && Array.isArray(data.entries)) {
-                  lastFetchedAt = Date.now()
-                  setLog({ status: 'ready', entries: data.entries })
-                }
-              })
-              es.addEventListener('error', () => setLog(l => (es.readyState === EventSource.CLOSED || l.status !== 'ready' ? { ...l, status: 'unavailable' } : l)))
-              return () => { controller.abort(); es.close() }
+            controlRef.current = { fetchLog, applyEntries }
+            const onMessage = event => {
+              const msg = event?.data
+              if (msg && msg.sessionId === sessionId && Array.isArray(msg.entries)) applyEntries(msg.entries, false)
             }
+            channel?.addEventListener?.('message', onMessage)
             fetchLog(true)
             const onWake = () => {
               if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
@@ -388,11 +426,49 @@ window.__ModuleLoader__.load({
             document.addEventListener('visibilitychange', onWake)
             return () => {
               controller.abort()
+              controlRef.current = { fetchLog: null, applyEntries: null }
               window.removeEventListener('focus', onWake)
               document.removeEventListener('visibilitychange', onWake)
+              if (channel) {
+                channel.removeEventListener?.('message', onMessage)
+                try { channel.close() } catch {}
+              }
+            }
+          }, [sessionId, enabled])
+
+          React.useEffect(() => {
+            if (!enabled || !sessionId || !live) return undefined
+            controlRef.current.fetchLog?.(true)
+            const onVisible = () => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+              controlRef.current.fetchLog?.(true)
+            }
+            document.addEventListener('visibilitychange', onVisible)
+            const timer = setInterval(() => {
+              if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+              controlRef.current.fetchLog?.(true)
+            }, LOG_POLL_MS)
+            return () => {
+              clearInterval(timer)
+              document.removeEventListener('visibilitychange', onVisible)
             }
           }, [sessionId, enabled, live])
-          return log
+
+          React.useEffect(() => {
+            const wasRunning = prevRunningRef.current
+            prevRunningRef.current = running
+            if (enabled && sessionId && wasRunning && !running) controlRef.current.fetchLog?.(true, true)
+          }, [sessionId, enabled, running])
+
+          const applyEntries = React.useCallback(entries => {
+            controlRef.current.applyEntries?.(entries, true)
+          }, [])
+
+          return {
+            status: log.sessionId === sessionId ? log.status : 'loading',
+            entries: log.sessionId === sessionId ? log.entries : [],
+            applyEntries,
+          }
         }
 
         const fmtTime = at => {
@@ -494,7 +570,7 @@ window.__ModuleLoader__.load({
               entry.args ? h(CodeBlock, { code: entry.args, lang: 'json', showHeader: false, className: 'arm-log-args' }) : null) : null)
         }
 
-        function ReviewPanel({ anchor, log, sessionId, onClose, Portal }) {
+        function ReviewPanel({ anchor, log, sessionId, onClose, onEntries, Portal }) {
           const ref = React.useRef(null)
           const focusedRef = React.useRef(false)
           const [pos, setPos] = React.useState(null)
@@ -577,7 +653,10 @@ window.__ModuleLoader__.load({
           const runClear = async () => {
             setConfirmClear(false)
             setClearing(true); setClearError('')
-            try { await getJson(`auto-review-model/log/clear?session=${encodeURIComponent(sessionId)}`, { method: 'POST', body: '{}' }) }
+            try {
+              const cleared = await getJson(`auto-review-model/log/clear?session=${encodeURIComponent(sessionId)}`, { method: 'POST', body: '{}' })
+              onEntries?.(Array.isArray(cleared?.entries) ? cleared.entries : [])
+            }
             catch (error) { setClearError(error.message) }
             finally { setClearing(false) }
           }
@@ -654,8 +733,9 @@ window.__ModuleLoader__.load({
           const auto = permissions?.currentValue === 'auto'
           const useReadSession = typeof useSession === 'function' ? useSession : () => false
           const blank = Boolean(useReadSession(s => s?.blank))
+          const running = Boolean(useReadSession(s => s?.running))
           const [open, setOpen] = React.useState(false)
-          const log = useReviewLog(sessionId, auto && (!blank || open), open)
+          const log = useReviewLog(sessionId, auto && (!blank || open), open, running)
           const anchor = React.useRef(null)
           const close = React.useCallback(() => setOpen(false), [])
           if (!auto || data.config === null) return null
@@ -689,7 +769,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 'arm-chip-prefix' }, t('chipPrefix')),
               h('b', null, name),
               total === 0 ? null : h('span', { className: denied > 0 ? 'arm-chip-count err' : 'arm-chip-count' }, denied > 0 ? `${denied}/${total}` : String(total)))),
-            open ? h(ReviewPanel, { anchor, log, sessionId, onClose: close, Portal }) : null)
+            open ? h(ReviewPanel, { anchor, log, sessionId, onClose: close, onEntries: log.applyEntries, Portal }) : null)
         }
 
         ctx.slots.inject('conversation.input.left', () => ctx.slots.register({

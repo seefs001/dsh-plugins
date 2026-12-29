@@ -25,10 +25,64 @@ window.__ModuleLoader__.load({
         ctx, store, t, tf, op, addMany, connect, fetchSmart, postSmartOp, applyGroups,
         isSmartGroup, orderedMembers, dirName, relativeTime, countLabel, pendingKindOf,
         isFailedSession, statusDot, statusTag, TaskLink, sessionTitle, useMemberFilters, removeWithUndo, groupMenuItems, hasType,
-        useLocale, useGroups, useSmart, useSmartMod, useSessions, useSessionStatuses, useSessionContentSearch,
+        useLocale, useGroups, useSmart, useSmartMod, subscribeSessionList, useSessionStatuses, useSessionContentSearch,
         useTaskBySession, useDocumentDragging, useSessionDrop, useRangeSelect,
         GroupName, IconGroups, IconUngroup, GROUP_MIME, UNGROUPED_KEY,
       } = api
+
+      function usePageSessions() {
+        const cacheRef = React.useRef({ ids: [], byId: {} })
+        const getSnapshot = React.useCallback(() => {
+          const raw = ctx.sessions.list.getSnapshot()
+          const rawIds = Array.isArray(raw?.ids) ? raw.ids : []
+          const rawById = raw?.byId ?? {}
+          const prev = cacheRef.current
+          const nextIds = []
+          const nextById = {}
+          let changed = false
+          for (const id of rawIds) {
+            const s = rawById[id]
+            if (!s || s.blank || s.origin === 'subagent') continue
+            nextIds.push(id)
+            const prevEntry = prev.byId[id]
+            const running = Boolean(s.running)
+            if (
+              prevEntry
+              && prevEntry.displayTitle === s.displayTitle
+              && prevEntry.title === s.title
+              && prevEntry.cwd === s.cwd
+              && prevEntry.updatedAt === s.updatedAt
+              && prevEntry.running === running
+              && prevEntry.origin === s.origin
+            ) {
+              nextById[id] = prevEntry
+            } else {
+              changed = true
+              nextById[id] = {
+                id: s.id ?? id,
+                displayTitle: s.displayTitle,
+                title: s.title,
+                cwd: s.cwd,
+                updatedAt: s.updatedAt,
+                running,
+                origin: s.origin,
+                blank: false,
+              }
+            }
+          }
+          if (
+            !changed
+            && nextIds.length === prev.ids.length
+            && nextIds.every((id, i) => id === prev.ids[i])
+          ) {
+            return prev
+          }
+          const next = { ids: nextIds, byId: nextById }
+          cacheRef.current = next
+          return next
+        }, [])
+        return React.useSyncExternalStore(subscribeSessionList, getSnapshot)
+      }
 
       function Picker({ group, groups, list, onClose }) {
         const [query, setQuery] = React.useState('')
@@ -477,7 +531,7 @@ window.__ModuleLoader__.load({
         const { groups, status } = useGroups()
         const smart = useSmart()
         const smartMod = useSmartMod()
-        const list = useSessions()
+        const list = usePageSessions()
         const statuses = useSessionStatuses()
         const taskBySession = useTaskBySession()
         const view = store.view()

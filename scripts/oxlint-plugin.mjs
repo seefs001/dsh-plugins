@@ -34,17 +34,10 @@ const SYNC_FS_METHODS = new Set([
 
 const ALLOWED_EVENTSOURCE_FILES = new Set([
   'packages/acp-workbench/src/client.js',
-  'packages/auto-review-model/src/client.js',
 ])
 const ALLOWED_BODY_OBSERVER_FILES = new Set([])
-const ALLOWED_FULL_SESSION_LIST_FILES = new Set([
-  'packages/session-groups/src/client.js',
-])
-const ALLOWED_IMPERATIVE_STYLE_FILES = new Set([
-  'packages/git-changes/src/client.js',
-  'packages/model-favorites/src/client.js',
-  'packages/session-groups/src/client.js',
-])
+const ALLOWED_FULL_SESSION_LIST_FILES = new Set([])
+const ALLOWED_IMPERATIVE_STYLE_FILES = new Set([])
 const ALLOWED_NATIVE_DIALOG_FILES = new Set([])
 const ALLOWED_RAW_LOCALSTORAGE_FILES = new Set([
   'packages/git-changes/src/client.js',
@@ -799,12 +792,12 @@ const noBroadSessionSubscription = {
 
         if (name === 'useSyncExternalStore' && node.arguments.length >= 2) {
           if (ALLOWED_FULL_SESSION_LIST_FILES.has(rel)) return
-          const snapFn = node.arguments[1]
-          if (snapFn?.type === 'ArrowFunctionExpression' || snapFn?.type === 'FunctionExpression') {
+          const snapFn = definedValue(context.sourceCode, node.arguments[1])
+          if (snapFn?.type === 'ArrowFunctionExpression' || snapFn?.type === 'FunctionExpression' || snapFn?.type === 'FunctionDeclaration') {
             const ret = returnedExpressionOf(snapFn)
             if (isSessionsListSnapshotCall(ret)) {
               context.report({
-                node: snapFn,
+                node: node.arguments[1],
                 message: 'Do not return the full ctx.sessions.list.getSnapshot() from useSyncExternalStore. Derive a primitive or cached slice for the active session.',
               })
             }

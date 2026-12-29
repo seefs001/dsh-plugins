@@ -721,7 +721,6 @@ window.__ModuleLoader__.load({
         const subscribeLocale = fn => ctx.locale.subscribe(fn)
         const getLocaleSnapshot = () => ctx.locale.getSnapshot()
         const subscribeSessionList = fn => ctx.sessions.list.subscribe(fn)
-        const getSessionListSnapshot = () => ctx.sessions.list.getSnapshot()
         const subscribeSessionStatus = fn => ctx.uiSession?.sessionStatus?.subscribe?.(fn) ?? (() => {})
         const getSessionStatusSnapshot = () => ctx.uiSession?.sessionStatus?.getSnapshot?.() ?? EMPTY_STATUS_MAP
         const subscribeSidebarSources = fn => {
@@ -777,7 +776,6 @@ window.__ModuleLoader__.load({
           }, [])
           return smartModCache
         }
-        const useSessions = () => React.useSyncExternalStore(subscribeSessionList, getSessionListSnapshot)
         const useSessionStatuses = () => React.useSyncExternalStore(subscribeSessionStatus, getSessionStatusSnapshot)
         const useSidebarSessions = (groups, smartMatches, showCurrent) => {
           const tracked = React.useMemo(() => {
@@ -1054,7 +1052,7 @@ window.__ModuleLoader__.load({
             ctx, store, t, tf, op, addMany, connect, fetchSmart, postSmartOp, applyGroups,
             isSmartGroup, orderedMembers, dirName, relativeTime, countLabel, pendingKindOf,
             isFailedSession, statusDot, statusTag, TaskLink, sessionTitle, useMemberFilters, removeWithUndo, groupMenuItems, hasType,
-            useLocale, useGroups, useSmart, useSmartMod, useSessions, useSessionStatuses, useSessionContentSearch,
+            useLocale, useGroups, useSmart, useSmartMod, subscribeSessionList, useSessionStatuses, useSessionContentSearch,
             useTaskBySession, useDocumentDragging, useSessionDrop, useRangeSelect,
             GroupName, IconGroups, IconUngroup, GROUP_MIME, UNGROUPED_KEY,
           })
@@ -1364,27 +1362,25 @@ window.__ModuleLoader__.load({
             return hidden.length === 0 ? ''
               : `${hidden.map(id => `[data-sidebar-list-area] [data-row-key="session:${id}"]`).join(',')}{display:none!important}`
           }, [searching, manualGroups])
-          const hideStyleRef = React.useRef(null)
-          React.useLayoutEffect(() => {
-            if (!wide || !hideCss) {
-              hideStyleRef.current?.remove()
-              hideStyleRef.current = null
-              return undefined
-            }
-            let el = hideStyleRef.current
-            if (!el) {
-              el = document.createElement('style')
-              el.dataset.plugin = 'dsh-session-groups-hide'
-              hideStyleRef.current = el
-            }
-            if (el.textContent !== hideCss) el.textContent = hideCss
-            if (!el.parentNode && document.head) document.head.appendChild(el)
-            return undefined
-          }, [wide, hideCss])
-          React.useEffect(() => () => {
-            hideStyleRef.current?.remove()
-            hideStyleRef.current = null
+          const hideSheetRef = React.useRef(null)
+          const detachHideSheet = React.useCallback(() => {
+            const sheet = hideSheetRef.current
+            if (!sheet) return
+            hideSheetRef.current = null
+            try { if (document?.adoptedStyleSheets) document.adoptedStyleSheets = [...document.adoptedStyleSheets].filter(s => s !== sheet) } catch {}
           }, [])
+          React.useLayoutEffect(() => {
+            const Sheet = globalThis.CSSStyleSheet
+            if (!wide || !hideCss || typeof Sheet !== 'function' || !document?.adoptedStyleSheets) { detachHideSheet(); return undefined }
+            const sheet = hideSheetRef.current ?? (hideSheetRef.current = new Sheet())
+            try {
+              sheet.replaceSync(hideCss)
+              const current = [...document.adoptedStyleSheets]
+              if (!current.includes(sheet)) document.adoptedStyleSheets = [...current, sheet]
+            } catch {}
+            return undefined
+          }, [wide, hideCss, detachHideSheet])
+          React.useEffect(() => detachHideSheet, [detachHideSheet])
           React.useEffect(() => {
             if (!wide || !dragging || searching) return undefined
             const outside = e => hasType(e, MEMBER_MIME) && Boolean(e.target?.closest?.('[data-sidebar-list-area]')) && !rootRef.current?.contains(e.target)

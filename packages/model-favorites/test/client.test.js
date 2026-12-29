@@ -73,7 +73,7 @@ function loadClient({ react = createReactStub(), doc = null, fetchImpl = null, p
     if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitives
     throw new Error(`unexpected require(${id})`)
   }
-  return { id: registered.id, plugin: registered.factory(require) }
+  return { id: registered.id, plugin: registered.factory(require), meta: registered.meta }
 }
 
 function createLocaleStub() {
@@ -139,7 +139,7 @@ test('model-favorites client registers slots, locales, evaluates labels, and ren
     addEventListener() {},
     removeEventListener() {},
   }
-  const { id, plugin } = loadClient({ doc })
+  const { id, plugin, meta } = loadClient({ doc })
   assert.equal(id, 'dsh-model-favorites')
   assert.deepEqual([...plugin.inject], ['slots', 'locale', 'modelDirectories'])
 
@@ -219,7 +219,9 @@ test('model-favorites client registers slots, locales, evaluates labels, and ren
     Object.keys(locale.dicts.get('model-favorites:en')).toSorted(),
     Object.keys(locale.dicts.get('model-favorites:zh')).toSorted(),
   )
-  assert.equal(appended.length, 1)
+  assert.equal(appended.length, 0)
+  assert.equal(typeof meta, 'function')
+  assert.match(meta().stylesheets['client.css'].text(), /\.mf-label-row/)
 
   const slotNames = registeredSlots.map(s => s.options.name)
   assert.deepEqual(slotNames, [
