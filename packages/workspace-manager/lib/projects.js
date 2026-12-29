@@ -1,7 +1,18 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { chmod, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, relative, resolve as resolvePath, sep } from 'node:path'
+import {
+  getDaemonRegistry,
+  getMachineMetadata,
+  readOptionalService,
+  isRemoteMachineId,
+  remoteMkdir,
+  remoteReaddir,
+  remoteStat,
+  resolveSessionRemote,
+  resolveWorkspaceRemote,
+} from './daemon.js'
 
 export const PROJECTS_PATH = '/workspace-manager/session-projects'
 export const PROJECTS_TOOL_NAME = 'session_projects'
@@ -20,17 +31,20 @@ const roWriteQueues = new Map()
 
 export function workspaceMainPath(ctx, ws) {
   const envId = ws?.defaultEnvironmentId
-  if (envId && typeof ctx?.workspaceRegistry?.environments?.mainDirectory === 'function') {
+  const wsRegForPath = readOptionalService(ctx, 'workspaceRegistry')
+  if (envId && typeof wsRegForPath?.environments?.mainDirectory === 'function') {
     try {
-      const dir = ctx.workspaceRegistry.environments.mainDirectory(envId)
+      const dir = wsRegForPath.environments.mainDirectory(envId)
       if (typeof dir === 'string' && dir) return dir
     } catch {}
   }
+  const remote = resolveWorkspaceRemote(ctx, ws)
+  if (remote?.path) return remote.path
   return ''
 }
 
 export function resolveSessionWorkspace(ctx, sessionId, liveSession = null) {
-  const wsReg = ctx?.get?.('workspaceRegistry') ?? ctx?.workspaceRegistry
+  const wsReg = readOptionalService(ctx, 'workspaceRegistry')
   if (!wsReg || typeof sessionId !== 'string' || !sessionId) return null
   const findFor = sid => {
     if (typeof wsReg.resolveBySession === 'function') {
@@ -64,7 +78,7 @@ export function resolveWorkspaceEnvironmentDirs(ctx, sessionId, options = {}) {
   const workspaceId = typeof ws?.id === 'string' ? ws.id : ''
   const workspaceTitle = typeof ws?.title === 'string' ? ws.title : ''
   const envId = typeof ws?.defaultEnvironmentId === 'string' ? ws.defaultEnvironmentId : ''
-  const wsReg = ctx?.get?.('workspaceRegistry') ?? ctx?.workspaceRegistry
+  const wsReg = readOptionalService(ctx, 'workspaceRegistry')
   if (!envId || typeof wsReg?.environments?.get !== 'function') {
     return { workspaceId, workspaceTitle, envId: '', dirs: [] }
   }
@@ -93,15 +107,25 @@ export function resolveWorkspaceEnvironmentDirs(ctx, sessionId, options = {}) {
     if (typeof mainDir === 'string' && mainDir) exclude.add(mainDir)
   }
   const dirs = []
+  const dirMachines = new Map()
   const seen = new Set()
   for (const resource of resources) {
-    if (resource?.kind && resource.kind !== 'dir') continue
+    if (resource?.kind && resource.kind !== 'dir' && resource.kind !== 'daemon_dir' && resource.kind !== 'ephemeral_sandbox') continue
     const dirPath = resource?.path
     if (!isValidStoredPath(dirPath) || exclude.has(dirPath) || seen.has(dirPath)) continue
     seen.add(dirPath)
     dirs.push(dirPath)
+    if (isRemoteMachineId(resource?.machineId)) dirMachines.set(dirPath, resource.machineId.trim())
   }
-  return { workspaceId, workspaceTitle, envId, dirs }
+  const wsRemote = resolveWorkspaceRemote(ctx, ws)
+  return {
+    workspaceId,
+    workspaceTitle,
+    envId,
+    dirs,
+    dirMachines,
+    ...(wsRemote?.machineId ? { machineId: wsRemote.machineId } : {}),
+  }
 }
 
 export function getDshHomeDir() {
@@ -215,10 +239,12 @@ export function normalizeProjectsState(raw) {
       if (!isValidStoredPath(rawPath) || seen.has(rawPath)) continue
       seen.add(rawPath)
       const addedAt = Number.isFinite(item?.addedAt) && item.addedAt > 0 ? Math.floor(item.addedAt) : 0
+      const machineId = isRemoteMachineId(item?.machineId) ? item.machineId.trim() : ''
       dirs.push({
         path: rawPath,
         label: sanitizeLabel(item?.label, rawPath),
         addedAt,
+        ...(machineId ? { machineId } : {}),
       })
     }
     if (dirs.length === 0) continue
@@ -413,19 +439,70 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     pruneSessionsMap(cachedSessions)
   }
 
-  const probeDirectory = async (dirPath, force = false) => {
+  const probeDirectory = async (dirPath, force = false, machineId = null) => {
+    const remoteMachineId = isRemoteMachineId(machineId) ? machineId.trim() : ''
     if (!isValidStoredPath(dirPath)) {
-      return { status: 'unavailable', canonical: null, instructionFiles: [], checkedAt: Date.now() }
+      return {
+        status: 'unavailable',
+        canonical: null,
+        instructionFiles: [],
+        checkedAt: Date.now(),
+        ...(remoteMachineId ? { machineId: remoteMachineId } : {}),
+      }
     }
+    const cacheKey = remoteMachineId ? `${remoteMachineId}:${dirPath}` : dirPath
     const now = Date.now()
     if (!force) {
-      const hit = probeCache.get(dirPath)
+      const hit = probeCache.get(cacheKey)
       if (hit && now - hit.checkedAt < PROBE_TTL_MS) {
-        putLru(probeCache, dirPath, hit, MAX_PROBE_CACHE)
+        putLru(probeCache, cacheKey, hit, MAX_PROBE_CACHE)
         return hit
       }
     }
     let result
+    if (remoteMachineId) {
+      const registry = getDaemonRegistry(ctx)
+      const meta = getMachineMetadata(registry, remoteMachineId)
+      if (!registry || meta.machineStatus === 'offline' || meta.machineStatus === 'revoked' || meta.machineStatus === 'archived') {
+        result = {
+          status: 'unavailable',
+          canonical: dirPath,
+          instructionFiles: [],
+          checkedAt: now,
+          ...meta,
+          code: registry ? 'MACHINE_OFFLINE' : 'DAEMON_REGISTRY_UNAVAILABLE',
+        }
+      } else {
+        try {
+          const info = await remoteStat(registry, remoteMachineId, dirPath)
+          if (!info.exists) {
+            result = { status: 'missing', canonical: null, instructionFiles: [], checkedAt: now, ...meta }
+          } else if (!info.isDirectory) {
+            result = { status: 'not-directory', canonical: null, instructionFiles: [], checkedAt: now, ...meta }
+          } else {
+            const canonical = info.canonical || dirPath
+            let instructionFiles = []
+            try {
+              const entries = await remoteReaddir(registry, remoteMachineId, canonical)
+              const names = new Set(entries.filter(e => e.type !== 'directory').map(e => e.name))
+              instructionFiles = INSTRUCTION_FILES.filter(file => names.has(file)).map(file => posix.join(canonical, file))
+            } catch {}
+            result = { status: 'directory', canonical, instructionFiles, checkedAt: now, ...meta }
+          }
+        } catch (error) {
+          result = {
+            status: 'unavailable',
+            canonical: null,
+            instructionFiles: [],
+            checkedAt: now,
+            ...meta,
+            code: error?.code ?? 'DAEMON_ERROR',
+          }
+        }
+      }
+      putLru(probeCache, cacheKey, result, MAX_PROBE_CACHE)
+      return result
+    }
     try {
       const info = await stat(dirPath)
       if (!info.isDirectory()) {
@@ -444,17 +521,37 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
         result = { status: 'unavailable', canonical: null, instructionFiles: [], checkedAt: now }
       }
     }
-    putLru(probeCache, dirPath, result, MAX_PROBE_CACHE)
+    putLru(probeCache, cacheKey, result, MAX_PROBE_CACHE)
     return result
   }
 
-  const validateDirectoryInput = async rawPath => {
+  const validateDirectoryInput = async (rawPath, machineId = null, options = {}) => {
     if (typeof rawPath !== 'string') throw new ProjectsOpError('Directory path must be a string')
     const trimmed = rawPath.trim()
     if (!trimmed) throw new ProjectsOpError('Directory path is required')
     if (trimmed.length > MAX_PATH_LEN) throw new ProjectsOpError('Directory path is too long')
     if (trimmed.includes('\0')) throw new ProjectsOpError('Directory path contains NUL byte')
     if (!isAbsolute(trimmed)) throw new ProjectsOpError('Directory path must be an absolute path')
+    if (isRemoteMachineId(machineId)) {
+      const remoteMachineId = machineId.trim()
+      const registry = getDaemonRegistry(ctx)
+      if (!registry) {
+        throw new ProjectsOpError(`Remote daemon registry unavailable for machine "${remoteMachineId}"`, 503)
+      }
+      const meta = getMachineMetadata(registry, remoteMachineId)
+      if (meta.machineStatus === 'offline' || meta.machineStatus === 'revoked' || meta.machineStatus === 'archived') {
+        throw new ProjectsOpError(`Remote machine "${meta.machineLabel}" is ${meta.machineStatus}`, 503)
+      }
+      if (options.create === true) {
+        await remoteMkdir(registry, remoteMachineId, trimmed)
+      }
+      const info = await remoteStat(registry, remoteMachineId, trimmed)
+      if (!info.exists) throw new ProjectsOpError(`Remote directory does not exist on ${meta.machineLabel}: ${trimmed}`)
+      if (!info.isDirectory) throw new ProjectsOpError(`Remote path is not a directory on ${meta.machineLabel}: ${trimmed}`)
+      const canonical = info.canonical || trimmed
+      if (!isValidStoredPath(canonical)) throw new ProjectsOpError('Resolved remote directory path is invalid')
+      return canonical
+    }
     let info
     try {
       info = await stat(trimmed)
@@ -486,10 +583,11 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
   }
 
   const resolvePrimaryInfo = async (sessionId, liveSession = null) => {
-    const raw = await resolveRawPrimaryCwd(sessionId, liveSession)
-    if (!raw) return { raw: '', canonical: '' }
-    const probed = await probeDirectory(raw)
-    return { raw, canonical: probed.canonical || raw }
+    const remote = resolveSessionRemote(ctx, sessionId, liveSession)
+    const raw = (await resolveRawPrimaryCwd(sessionId, liveSession)) || remote?.path || ''
+    if (!raw) return { raw: '', canonical: '', machineId: remote?.machineId ?? '' }
+    const probed = await probeDirectory(raw, false, remote?.machineId ?? null)
+    return { raw, canonical: probed.canonical || raw, machineId: remote?.machineId ?? '' }
   }
 
   const defaultLabelFor = async canonicalPath => {
@@ -551,6 +649,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     const workspaceSet = new Set(workspaceList)
     const desired = new Set()
     for (const item of record.dirs) {
+      if (isRemoteMachineId(item.machineId)) continue
       if (primarySet.has(item.path) || workspaceSet.has(item.path)) continue
       if (verifiedDirs !== null) {
         if (verifiedDirs.has(item.path)) desired.add(item.path)
@@ -606,8 +705,9 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     if (!isSessionLive(session)) return
     await ready.catch(() => null)
     if (!isSessionLive(session)) return
-    const rawPrimary = ctx.get?.('workingDirectory')?.get?.(session) ?? session.header?.cwd ?? ''
-    const primaryProbe = rawPrimary ? await probeDirectory(rawPrimary, false) : null
+    const sessionRemote = resolveSessionRemote(ctx, session.id, session)
+    const rawPrimary = ctx.get?.('workingDirectory')?.get?.(session) ?? session.header?.cwd ?? sessionRemote?.path ?? ''
+    const primaryProbe = rawPrimary ? await probeDirectory(rawPrimary, false, sessionRemote?.machineId ?? null) : null
     if (!isSessionLive(session)) return
     const primaryCanonical = primaryProbe?.canonical || rawPrimary
     const wsInfo = workspaceEnvFor(session.id, session, primaryPathsFor(session.id, session, primaryCanonical))
@@ -617,14 +717,17 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
       exportMountsView(session.id, null, [])
       return
     }
-    const probeTargets = [...new Set([
-      ...wsInfo.dirs,
-      ...(record ? record.dirs.map(item => item.path) : []),
-    ])]
+    const probeTargets = new Map()
+    for (const dirPath of wsInfo.dirs) {
+      probeTargets.set(dirPath, wsInfo.dirMachines?.get(dirPath) ?? wsInfo.machineId ?? sessionRemote?.machineId ?? '')
+    }
+    for (const item of record?.dirs ?? []) {
+      probeTargets.set(item.path, item.machineId ?? sessionRemote?.machineId ?? '')
+    }
     const verified = new Set()
-    await mapPool(probeTargets, PROBE_CONCURRENCY, async dirPath => {
-      const probed = await probeDirectory(dirPath, forceProbe)
-      if (probed.status === 'directory' && probed.canonical === dirPath) {
+    await mapPool([...probeTargets.entries()], PROBE_CONCURRENCY, async ([dirPath, targetMachine]) => {
+      const probed = await probeDirectory(dirPath, forceProbe, targetMachine || null)
+      if (!isRemoteMachineId(targetMachine) && probed.status === 'directory' && probed.canonical === dirPath) {
         verified.add(dirPath)
       }
     })
@@ -636,8 +739,10 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     const primary = await resolvePrimaryInfo(sessionId, liveSession)
     const primaryPaths = [primary.raw, primary.canonical, ...primaryPathsFor(sessionId, liveSession, primary.canonical)].filter(Boolean)
     const wsInfo = workspaceEnvFor(sessionId, liveSession, primaryPaths)
+    const primaryMachineId = primary.machineId || wsInfo.machineId || ''
     const probedWorkspace = await mapPool(wsInfo.dirs, PROBE_CONCURRENCY, async dirPath => {
-      const info = await probeDirectory(dirPath, forceProbe)
+      const dirMachine = wsInfo.dirMachines?.get(dirPath) ?? primaryMachineId
+      const info = await probeDirectory(dirPath, forceProbe, dirMachine || null)
       const label = await defaultLabelFor(dirPath)
       return {
         path: dirPath,
@@ -645,12 +750,19 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
         source: 'workspace',
         status: info.status,
         instructionFiles: info.instructionFiles,
+        ...(isRemoteMachineId(dirMachine) ? {
+          machineId: dirMachine,
+          machineLabel: info.machineLabel,
+          machineStatus: info.machineStatus,
+          machineOnline: info.machineOnline,
+        } : {}),
       }
     })
     const record = cachedSessions.get(sessionId)
     const dirs = record ? record.dirs : []
     const probed = await mapPool(dirs, PROBE_CONCURRENCY, async item => {
-      const info = await probeDirectory(item.path, forceProbe)
+      const itemMachine = item.machineId || primaryMachineId
+      const info = await probeDirectory(item.path, forceProbe, itemMachine || null)
       return {
         path: item.path,
         label: item.label,
@@ -658,14 +770,29 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
         source: 'session',
         status: info.status,
         instructionFiles: info.instructionFiles,
+        ...(isRemoteMachineId(itemMachine) ? {
+          machineId: itemMachine,
+          machineLabel: info.machineLabel,
+          machineStatus: info.machineStatus,
+          machineOnline: info.machineOnline,
+        } : {}),
       }
     })
+    const primaryMachineMeta = isRemoteMachineId(primaryMachineId)
+      ? getMachineMetadata(getDaemonRegistry(ctx), primaryMachineId)
+      : null
     return {
       ok: true,
       sessionId,
       primaryCwd: primary.canonical || primary.raw,
       workspaceId: wsInfo.workspaceId,
       workspaceTitle: wsInfo.workspaceTitle,
+      ...(primaryMachineMeta ? {
+        machineId: primaryMachineMeta.machineId,
+        machineLabel: primaryMachineMeta.machineLabel,
+        machineStatus: primaryMachineMeta.machineStatus,
+        machineOnline: primaryMachineMeta.machineOnline,
+      } : {}),
       maxProjects: MAX_PROJECTS_PER_SESSION,
       workspaceProjects: probedWorkspace,
       projects: probed,
@@ -712,29 +839,32 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
     }
     if (action === 'add') {
       if (!isValidSessionId(sessionId)) throw new ProjectsOpError('Missing or invalid sessionId')
-      const canonical = await validateDirectoryInput(op.path)
+      const primaryInfo = await resolvePrimaryInfo(sessionId, liveSession)
+      const targetMachineId = isRemoteMachineId(op.machineId)
+        ? op.machineId.trim()
+        : (isRemoteMachineId(primaryInfo.machineId) ? primaryInfo.machineId : '')
+      const canonical = await validateDirectoryInput(op.path, targetMachineId || null, { create: op.create === true })
       const explicitLabel = typeof op.label === 'string' && op.label.trim() ? op.label : ''
       const fallbackLabel = explicitLabel ? sanitizeLabel(explicitLabel, canonical) : await defaultLabelFor(canonical)
-      const primaryInfo = await resolvePrimaryInfo(sessionId, liveSession)
       const wsInfo = workspaceEnvFor(sessionId, liveSession, [primaryInfo.raw, primaryInfo.canonical].filter(Boolean))
       if (wsInfo.dirs.includes(canonical)) {
-        await probeDirectory(canonical, true)
+        await probeDirectory(canonical, true, targetMachineId || null)
         const view = await buildSessionView(sessionId, liveSession, false)
         return {
           ...view,
-          added: { path: canonical, label: fallbackLabel, source: 'workspace' },
+          added: { path: canonical, label: fallbackLabel, source: 'workspace', ...(targetMachineId ? { machineId: targetMachineId } : {}) },
           alreadyAttached: true,
           alreadyInWorkspace: true,
         }
       }
       return await mutateSession(sessionId, async (dirs, primary) => {
-        if (primary.canonical && canonical === primary.canonical) {
+        if (primary.canonical && canonical === primary.canonical && (primary.machineId || '') === targetMachineId) {
           throw new ProjectsOpError('Directory is already the session primary workspace')
         }
-        if (primary.raw && canonical === primary.raw) {
+        if (primary.raw && canonical === primary.raw && (primary.machineId || '') === targetMachineId) {
           throw new ProjectsOpError('Directory is already the session primary workspace')
         }
-        const existingIndex = dirs.findIndex(item => item.path === canonical)
+        const existingIndex = dirs.findIndex(item => item.path === canonical && (item.machineId || '') === targetMachineId)
         if (existingIndex >= 0) {
           const updated = {
             ...dirs[existingIndex],
@@ -742,22 +872,31 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
           }
           const next = dirs.slice()
           next[existingIndex] = updated
-          await probeDirectory(canonical, true)
+          await probeDirectory(canonical, true, targetMachineId || null)
           return { dirs: next, extra: { added: updated, alreadyAttached: true } }
         }
         if (dirs.length >= MAX_PROJECTS_PER_SESSION) {
           throw new ProjectsOpError(`At most ${MAX_PROJECTS_PER_SESSION} additional projects can be attached per session`)
         }
-        const added = { path: canonical, label: fallbackLabel, addedAt: Date.now() }
-        await probeDirectory(canonical, true)
+        const added = {
+          path: canonical,
+          label: fallbackLabel,
+          addedAt: Date.now(),
+          ...(targetMachineId ? { machineId: targetMachineId } : {}),
+        }
+        await probeDirectory(canonical, true, targetMachineId || null)
         return { dirs: [...dirs, added], extra: { added } }
       }, liveSession)
     }
     if (action === 'remove') {
       if (typeof op.path !== 'string' || !op.path.trim()) throw new ProjectsOpError('Directory path is required')
       const rawTarget = op.path.trim()
+      const sessionRemote = resolveSessionRemote(ctx, sessionId, liveSession)
+      const targetMachine = isRemoteMachineId(op.machineId)
+        ? op.machineId.trim()
+        : (sessionRemote?.machineId ?? '')
       let canonicalTarget = rawTarget
-      if (isValidStoredPath(rawTarget)) {
+      if (!isRemoteMachineId(targetMachine) && isValidStoredPath(rawTarget)) {
         try { canonicalTarget = await realpath(rawTarget) } catch {}
       }
       return await mutateSession(sessionId, async dirs => {
@@ -777,6 +916,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
       if (op.paths.length > MAX_PROJECTS_PER_SESSION) {
         throw new ProjectsOpError(`At most ${MAX_PROJECTS_PER_SESSION} additional projects can be attached per session`)
       }
+      const sessionRemote = resolveSessionRemote(ctx, sessionId, liveSession)
       const validated = []
       const seen = new Set()
       for (const entry of op.paths) {
@@ -784,11 +924,15 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
         const explicitLabel = typeof entry === 'object' && entry !== null && typeof entry.label === 'string' && entry.label.trim()
           ? entry.label
           : ''
-        const canonical = await validateDirectoryInput(rawPath)
-        if (seen.has(canonical)) continue
-        seen.add(canonical)
+        const entryMachine = typeof entry === 'object' && entry !== null && isRemoteMachineId(entry.machineId)
+          ? entry.machineId.trim()
+          : (sessionRemote?.machineId ?? '')
+        const canonical = await validateDirectoryInput(rawPath, entryMachine || null)
+        const key = `${entryMachine}:${canonical}`
+        if (seen.has(key)) continue
+        seen.add(key)
         const label = explicitLabel ? sanitizeLabel(explicitLabel, canonical) : await defaultLabelFor(canonical)
-        validated.push({ path: canonical, label })
+        validated.push({ path: canonical, label, ...(entryMachine ? { machineId: entryMachine } : {}) })
       }
       return await mutateSession(sessionId, async (prevDirs, primary) => {
         const wsSet = new Set(workspaceEnvFor(sessionId, liveSession, [primary.raw, primary.canonical].filter(Boolean)).dirs)
@@ -804,8 +948,9 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
             path: item.path,
             label: item.label,
             addedAt: prev?.addedAt || now,
+            ...(item.machineId ? { machineId: item.machineId } : {}),
           })
-          await probeDirectory(item.path, true)
+          await probeDirectory(item.path, true, item.machineId || null)
         }
         return { dirs: next, extra: {} }
       }, liveSession)
@@ -943,6 +1088,7 @@ export function registerMultiProjectFeature(ctx, { rejected, readBody, sendJson,
           action: { type: 'string', enum: ['list', 'add', 'remove', 'clear'], description: 'Operation to perform.' },
           path: { type: 'string', description: 'Absolute directory path for add or remove.' },
           label: { type: 'string', description: 'Optional display label for add.' },
+          machineId: { type: 'string', description: 'Optional paired daemon machineId for remote directories.' },
         },
         required: ['action'],
         additionalProperties: false,

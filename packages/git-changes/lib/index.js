@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { digest, matchesStaged, OpError, readChanges } from './review.js'
+import { createRemoteChangesGit, resolveRemoteGitTarget } from './daemon-git.js'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -9,6 +10,8 @@ const execFileAsync = promisify(execFile)
 export const name = 'git-changes'
 export const COMMIT_PUSH_PATH = '/git-changes/commit-push'
 export const STATUS_PATH = '/git-changes/status'
+export const DIFF_PATH = '/git-changes/diff'
+export const STAGE_PATH = '/git-changes/stage'
 
 const MAX_BODY_BYTES = 16 * 1024
 const GIT_MAX_BUFFER = 1024 * 1024
@@ -248,9 +251,25 @@ async function resolveTarget(git, branch, allowCreateUpstream) {
 
 async function readRepository(ctx, sessionId, cfg, signal) {
   if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) throw new OpError(400, 'sessionId is required')
-  const cwd = await resolveSessionCwd(ctx, sessionId)
-  if (!path.isAbsolute(cwd)) throw new OpError(400, 'Session working directory must be an absolute path')
-  const rev = await runGit(cwd, [
+  const remoteTarget = await resolveRemoteGitTarget(ctx, sessionId)
+  const cwd = remoteTarget?.cwd || await resolveSessionCwd(ctx, sessionId)
+  if (remoteTarget) {
+    if (!cwd.startsWith('/')) throw new OpError(400, 'Remote session working directory must be an absolute path')
+  } else if (!path.isAbsolute(cwd)) {
+    throw new OpError(400, 'Session working directory must be an absolute path')
+  }
+  const remote = remoteTarget
+    ? createRemoteChangesGit({
+      daemonRegistry: remoteTarget.daemonRegistry,
+      machineId: remoteTarget.machineId,
+      cwd,
+      buildGitEnv,
+      OpError,
+      sessionId,
+    })
+    : null
+  const execGit = remote ? remote.runGit : runGit
+  const rev = await execGit(cwd, [
     'rev-parse', '--is-inside-work-tree', '--is-bare-repository', '--is-inside-git-dir',
     '--absolute-git-dir', '--show-toplevel',
   ], { signal })
@@ -259,25 +278,42 @@ async function readRepository(ctx, sessionId, cfg, signal) {
   if (lines.length !== 5 || inside !== 'true' || bare !== 'false' || internal !== 'false' || !gitDir || !repoRoot) {
     throw new OpError(409, 'Current session directory is not inside a Git work tree')
   }
-  const git = (args, opts) => runGit(repoRoot, args, { ...opts, signal })
-  const [ref, revision, markers] = await Promise.all([
+  const git = (args, opts) => execGit(repoRoot, args, { ...opts, signal })
+  const [ref, revision, hasInProgress] = await Promise.all([
     git(['symbolic-ref', '--quiet', 'HEAD'], { allowedCodes: [0, 1] }),
     git(['rev-parse', '--verify', '--quiet', 'HEAD'], { allowedCodes: [0, 1] }),
-    Promise.all(IN_PROGRESS_MARKERS.map(marker => existsAsync(path.join(gitDir, marker)))),
+    remote
+      ? remote.checkInProgressMarkers(repoRoot, gitDir, IN_PROGRESS_MARKERS, signal)
+      : Promise.all(IN_PROGRESS_MARKERS.map(marker => existsAsync(path.join(gitDir, marker)))).then(list => list.some(Boolean)),
   ])
   const branch = ref.stdout.trim().replace(/^refs\/heads\//, '')
   if (!branch || !ref.stdout.startsWith('refs/heads/')) {
     throw new OpError(409, 'Cannot commit on a detached HEAD; switch to a branch first')
   }
-  if (markers.some(Boolean)) {
+  if (hasInProgress) {
     throw new OpError(409, 'Finish or abort the in-progress Git merge, rebase, or cherry-pick before committing')
   }
   const head = revision.stdout.trim()
   const { endpointId, ...target } = await resolveTarget(git, branch, cfg.allowCreateUpstream)
-  const identity = digest([sessionId, gitDir, repoRoot, branch, endpointId, target])
+  const identity = digest([sessionId, remote?.machineId ?? '', gitDir, repoRoot, branch, endpointId, target])
   const pushId = digest([identity, head])
-  const info = { repoRoot, branch, head, ...target, pushId }
-  return { git, identity, info }
+  const info = {
+    repoRoot,
+    branch,
+    head,
+    ...target,
+    pushId,
+    ...(remote ? { machineId: remote.machineId } : {}),
+  }
+  return {
+    git,
+    identity,
+    info,
+    remote,
+    signal,
+    repoLockKey: remote ? `${remote.machineId}:${repoRoot}` : repoRoot,
+    runGitWithSignal: (args, opts) => execGit(repoRoot, args, opts),
+  }
 }
 
 function stale(afterAdd = false) {
@@ -285,7 +321,10 @@ function stale(afterAdd = false) {
 }
 
 async function readReview(repo) {
-  const changes = await readChanges(repo.info.repoRoot, repo.git)
+  const reviewOptions = repo.remote
+    ? { remote: true, statFile: repo.remote.statFile, signal: repo.signal }
+    : undefined
+  const changes = await readChanges(repo.info.repoRoot, repo.git, reviewOptions)
   return { ...changes, reviewId: digest([repo.info.pushId, changes.entries]) }
 }
 
@@ -410,11 +449,12 @@ export function apply(ctx, config = {}) {
     const current = () => readRepository(ctx, sessionId, cfg, signal)
     const repo = await current()
     const { git, info } = repo
-    const { branch, repoRoot, remote, remoteBranch, setUpstream } = info
+    const { branch, remote, remoteBranch, setUpstream } = info
+    const lockKey = repo.repoLockKey
     const pushOnly = body.pushOnly === true
     const shouldPush = pushOnly || body.push !== false
-    if (inFlightRepos.has(repoRoot)) throw new OpError(409, 'A Git operation is already running for this repository')
-    inFlightRepos.add(repoRoot)
+    if (inFlightRepos.has(lockKey)) throw new OpError(409, 'A Git operation is already running for this repository')
+    inFlightRepos.add(lockKey)
     try {
       if (shouldPush && !info.pushable) {
         throw new OpError(409, 'No verified upstream. Configure a tracking branch first.', { code: 'NO_UPSTREAM' })
@@ -487,7 +527,7 @@ export function apply(ctx, config = {}) {
 
       const receipt = { ...info, committed: true, pushed: false, message: commitMessage, usedFallback, commit: null, pushId: null }
       try {
-        const result = await runGit(repoRoot, ['log', '-1', '--format=%H%x00%P%x00%T%x00%s', 'HEAD'], { signal: lifetime.signal })
+        const result = await repo.runGitWithSignal(['log', '-1', '--format=%H%x00%P%x00%T%x00%s', 'HEAD'], { signal: lifetime.signal })
         const [commit, parent, actualTree, subject] = result.stdout.trimEnd().split('\0')
         if (!commit || actualTree !== tree || parent !== info.head) stale()
         receipt.commit = commit
@@ -498,7 +538,49 @@ export function apply(ctx, config = {}) {
       }
       return shouldPush ? await push(receipt) : { ok: true, ...receipt }
     } finally {
-      inFlightRepos.delete(repoRoot)
+      inFlightRepos.delete(lockKey)
+    }
+  }
+
+  async function readDiffSnapshot(sessionId, callerSignal, { staged = false, baseRef = '', filePath = '' } = {}) {
+    const signal = callerSignal ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal
+    const repo = await readRepository(ctx, sessionId, cfg, signal)
+    if (repo.remote) {
+      const diff = await repo.remote.fetchDiff(repo.info.repoRoot, {
+        staged,
+        ...(baseRef ? { baseRef } : {}),
+        ...(filePath ? { filePath } : {}),
+        signal,
+      })
+      return { ok: true, ...repo.info, staged, diff }
+    }
+    const args = ['diff', '--no-color']
+    if (staged) args.push('--cached')
+    if (baseRef) args.push(baseRef)
+    if (filePath) args.push('--', filePath)
+    const diff = (await repo.git(args)).stdout
+    return { ok: true, ...repo.info, staged, diff }
+  }
+
+  async function stageOrUnstage(body, callerSignal) {
+    const signal = callerSignal ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal
+    const action = body.action === 'unstage' ? 'unstage' : 'stage'
+    const repo = await readRepository(ctx, body.sessionId, cfg, signal)
+    const lockKey = repo.repoLockKey
+    if (inFlightRepos.has(lockKey)) throw new OpError(409, 'A Git operation is already running for this repository')
+    inFlightRepos.add(lockKey)
+    try {
+      const paths = Array.isArray(body.paths)
+        ? body.paths.filter(item => typeof item === 'string' && item.length > 0 && !item.includes('\0'))
+        : []
+      if (action === 'stage') {
+        await repo.git(paths.length > 0 ? ['add', '--', ...paths] : ['add', '-A'], { timeoutMs: GIT_WRITE_TIMEOUT_MS })
+      } else {
+        await repo.git(paths.length > 0 ? ['reset', 'HEAD', '--', ...paths] : ['reset', 'HEAD'], { timeoutMs: GIT_WRITE_TIMEOUT_MS })
+      }
+      return await readStatusSnapshot(body.sessionId, signal, false)
+    } finally {
+      inFlightRepos.delete(lockKey)
     }
   }
 
@@ -596,5 +678,77 @@ export function apply(ctx, config = {}) {
         }
       },
     }), 'git-changes: commit and push route')
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: DIFF_PATH,
+      handler: async (req, res, peer) => {
+        if (peer?.principal?.kind !== 'owner') {
+          res.writeHead(peer === undefined ? 401 : 403)
+          res.end()
+          return
+        }
+        if (req.method !== 'GET') {
+          sendJson(res, 405, { ok: false, error: 'GET only' }, { allow: 'GET' })
+          return
+        }
+        const requestAbort = new AbortController()
+        const onClose = () => { if (!res.writableEnded) requestAbort.abort() }
+        res.on?.('close', onClose)
+        const params = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+        const task = readDiffSnapshot(params.get('sessionId'), requestAbort.signal, {
+          staged: params.get('staged') === '1',
+          baseRef: params.get('baseRef') || '',
+          filePath: params.get('path') || '',
+        })
+        tasks.add(task)
+        try {
+          sendJson(res, 200, await task)
+        } catch (error) {
+          const status = error instanceof OpError ? error.status : 500
+          const extra = error instanceof OpError ? error.extra : {}
+          const detail = error instanceof Error ? error.message : String(error)
+          sendJson(res, status, { ok: false, ...extra, error: detail })
+        } finally {
+          tasks.delete(task)
+          res.off?.('close', onClose)
+        }
+      },
+    }), 'git-changes: diff route')
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: STAGE_PATH,
+      handler: async (req, res, peer) => {
+        if (peer?.principal?.kind !== 'owner') {
+          res.writeHead(peer === undefined ? 401 : 403)
+          res.end()
+          return
+        }
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { ok: false, error: 'POST only' }, { allow: 'POST' })
+          return
+        }
+        const requestAbort = new AbortController()
+        const onClose = () => { if (!res.writableEnded) requestAbort.abort() }
+        res.on?.('close', onClose)
+        const task = (async () => {
+          const body = await readJsonBody(req)
+          return await stageOrUnstage(body, requestAbort.signal)
+        })()
+        tasks.add(task)
+        try {
+          sendJson(res, 200, await task)
+        } catch (error) {
+          const status = error instanceof OpError ? error.status : 500
+          const extra = error instanceof OpError ? error.extra : {}
+          const detail = error instanceof Error ? error.message : String(error)
+          sendJson(res, status, { ok: false, ...extra, error: detail })
+        } finally {
+          tasks.delete(task)
+          res.off?.('close', onClose)
+        }
+      },
+    }), 'git-changes: stage route')
   })
 }

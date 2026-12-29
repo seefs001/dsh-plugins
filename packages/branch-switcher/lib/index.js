@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import path from 'node:path'
+import { createRemoteBranchGit, resolveRemoteBinding } from './daemon-git.js'
 
 export const name = 'branch-switcher'
 export const inject = ['agents', 'commands', 'tools', 'subprocess', 'sandbox', 'sandboxPolicy', 'workingDirectory']
@@ -345,21 +346,39 @@ export class BranchSwitcher {
 
   async run(agent, args, callerSignal) {
     if (!agent) throw new Error('A Session is required')
-    if (!args || !['list', 'check', 'switch', 'pull'].includes(args.action)) {
-      throw new Error('Expected action: list, check, switch, or pull')
+    if (!args || !['list', 'check', 'switch', 'pull', 'create'].includes(args.action)) {
+      throw new Error('Expected action: list, check, switch, pull, or create')
     }
     const operation = new AbortController()
     const signal = AbortSignal.any([this.signal, operation.signal, ...(callerSignal ? [callerSignal] : [])])
     const ctx = agent.ctx
+    const session = agent.session
+    const remoteBinding = resolveRemoteBinding(ctx, session)
     const workingDirectory = ctx.get('workingDirectory')
     const sandboxPolicy = ctx.get('sandboxPolicy')
     const subprocess = ctx.get('subprocess')
-    if (!workingDirectory || !sandboxPolicy || !subprocess) {
+    if (!remoteBinding && (!workingDirectory || !sandboxPolicy || !subprocess)) {
       throw new Error('The Session execution environment requires working-directory, sandbox policy and subprocess providers')
     }
-    const session = agent.session
-    const cwd = workingDirectory.get(session)
-    const git = async (argv, allowed = [0], opts = {}) => {
+    const cwd = (workingDirectory ? workingDirectory.get(session) : '') || remoteBinding?.cwd || session?.header?.cwd || ''
+    if (!cwd) {
+      throw new Error('Could not resolve working directory for session')
+    }
+    const remoteGit = remoteBinding
+      ? createRemoteBranchGit({
+        daemonRegistry: remoteBinding.daemonRegistry,
+        machineId: remoteBinding.machineId,
+        cwd,
+        signal,
+        buildGitEnv,
+        sessionId: session?.id ?? '',
+      })
+      : null
+    const canonicalize = target => (remoteGit ? path.posix.resolve(target) : canonicalizePath(target))
+    const checkInProgress = async dir => (remoteGit
+      ? await remoteGit.detectInProgress(dir, IN_PROGRESS_MARKERS)
+      : detectRepoInProgress(dir))
+    const git = remoteGit ? remoteGit.git : async (argv, allowed = [0], opts = {}) => {
       const timeoutMs = typeof opts.timeoutMs === 'number' && opts.timeoutMs > 0 ? opts.timeoutMs : 15_000
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       const policy = sandboxPolicy.resolve({ session })
@@ -421,9 +440,17 @@ export class BranchSwitcher {
       return ref.startsWith(LOCAL_HEAD_PREFIX) ? ref.slice(LOCAL_HEAD_PREFIX.length) : null
     }
     const readStatusSummary = async () => {
+      if (remoteGit) {
+        const remoteSummary = await remoteGit.tryStatusSummary()
+        if (remoteSummary) return remoteSummary
+      }
       const status = await git(['status', '--porcelain=v2', '--untracked-files=all'], [0, 1])
       if (status.exitCode !== 0) return null
       return { dirtyCount: status.text.split(/\r?\n/).filter(line => line && !line.startsWith('# ')).length }
+    }
+    if (args.action === 'list' && remoteGit) {
+      const directList = await remoteGit.tryListBranches()
+      if (directList) return directList
     }
     const { root, gitDir } = await resolveWorktreeInfo(git)
     if (args.action === 'list') {
@@ -435,11 +462,53 @@ export class BranchSwitcher {
       return {
         root,
         cwd,
+        ...(remoteGit ? { machineId: remoteGit.machineId } : {}),
         current: branch,
         branches: branch ? [branch, ...branches.filter(value => value !== branch)] : branches,
         ...summary,
         ...(parsed.tracking ? { tracking: parsed.tracking } : null),
       }
+    }
+    if (args.action === 'create') {
+      if (typeof args.branch !== 'string' || !args.branch || args.branch.includes('\0') || args.branch.startsWith('-')) {
+        throw new Error('A valid branch name is required')
+      }
+      const startPoint = typeof args.startPoint === 'string' && args.startPoint && !args.startPoint.includes('\0')
+        ? args.startPoint
+        : undefined
+      return agent.runMaintenance(async maintenanceSignal => {
+        const abort = () => { operation.abort(maintenanceSignal.reason) }
+        maintenanceSignal.addEventListener('abort', abort, { once: true })
+        try {
+          maintenanceSignal.throwIfAborted()
+          signal.throwIfAborted()
+          const policy = sandboxPolicy?.resolve?.({ session })
+          if (policy?.mode === 'read-only') throw new Error('Creating branches is unavailable in read-only mode')
+          if (workingDirectory && workingDirectory.get(session) !== cwd) {
+            throw new Error('The Session directory changed; refresh the branch list')
+          }
+          const previous = await current()
+          const checkedOut = remoteGit
+            ? await remoteGit.tryCheckoutBranch(args.branch, { create: true, startPoint })
+            : null
+          if (!checkedOut) {
+            const createArgs = ['switch', '-c', args.branch, ...(startPoint ? ['--', startPoint] : [])]
+            await git(createArgs)
+          }
+          const nextCurrent = await current()
+          if (nextCurrent !== previous) injectBranchSwitchNotice(agent, previous, nextCurrent, root)
+          return {
+            root,
+            cwd,
+            ...(remoteGit ? { machineId: remoteGit.machineId } : {}),
+            previous,
+            current: nextCurrent,
+            created: true,
+          }
+        } finally {
+          maintenanceSignal.removeEventListener('abort', abort)
+        }
+      })
     }
     if (args.action === 'check') {
       const branch = await current()
@@ -473,11 +542,11 @@ export class BranchSwitcher {
         try {
           maintenanceSignal.throwIfAborted()
           signal.throwIfAborted()
-          const policy = sandboxPolicy.resolve({ session })
-          if (policy.mode === 'read-only') throw new Error('Pulling upstream updates is unavailable in read-only mode')
-          if (workingDirectory.get(session) !== cwd) throw new Error('The Session directory changed; refresh the branch list')
+          const policy = sandboxPolicy?.resolve?.({ session })
+          if (policy?.mode === 'read-only') throw new Error('Pulling upstream updates is unavailable in read-only mode')
+          if (workingDirectory && workingDirectory.get(session) !== cwd) throw new Error('The Session directory changed; refresh the branch list')
 
-          const inProgress = detectRepoInProgress(gitDir)
+          const inProgress = await checkInProgress(gitDir)
           if (inProgress) {
             return {
               status: 'blocked',
@@ -606,9 +675,9 @@ export class BranchSwitcher {
 
           const wtResult = await git(['worktree', 'list', '--porcelain'], [0, 1])
           if (wtResult.exitCode === 0 && wtResult.text) {
-            const canonicalRoot = canonicalizePath(root)
+            const canonicalRoot = canonicalize(root)
             const otherWt = parseWorktreeBranches(wtResult.text).find(
-              entry => entry.branchRef === targetRef && canonicalizePath(entry.path) !== canonicalRoot,
+              entry => entry.branchRef === targetRef && canonicalize(entry.path) !== canonicalRoot,
             )
             if (otherWt) {
               return {
@@ -941,18 +1010,27 @@ export class BranchSwitcher {
         maintenanceSignal.throwIfAborted()
         signal.throwIfAborted()
         if (hasStartedTurn(ctx, session, this.agents)) throw new Error('Branches can only be switched before the first message')
-        const policy = sandboxPolicy.resolve({ session })
-        if (policy.mode === 'read-only') throw new Error('Branch switching is unavailable in read-only mode')
-        if (workingDirectory.get(session) !== cwd) throw new Error('The Session directory changed; refresh the branch list')
+        const policy = sandboxPolicy?.resolve?.({ session })
+        if (policy?.mode === 'read-only') throw new Error('Branch switching is unavailable in read-only mode')
+        if (workingDirectory && workingDirectory.get(session) !== cwd) throw new Error('The Session directory changed; refresh the branch list')
         if (await current() !== args.current) throw new Error('The current branch changed; refresh the branch list')
         if (args.branch !== args.current) {
-          await git(['show-ref', '--verify', '--quiet', `refs/heads/${args.branch}`])
-          maintenanceSignal.throwIfAborted()
-          await git(['switch', '--no-guess', '--', args.branch])
+          const checkedOut = remoteGit ? await remoteGit.tryCheckoutBranch(args.branch) : null
+          if (!checkedOut) {
+            await git(['show-ref', '--verify', '--quiet', `refs/heads/${args.branch}`])
+            maintenanceSignal.throwIfAborted()
+            await git(['switch', '--no-guess', '--', args.branch])
+          }
         }
         const nextCurrent = await current()
         if (nextCurrent !== args.current) injectBranchSwitchNotice(agent, args.current, nextCurrent, root)
-        return { root, cwd, previous: args.current, current: nextCurrent }
+        return {
+          root,
+          cwd,
+          ...(remoteGit ? { machineId: remoteGit.machineId } : {}),
+          previous: args.current,
+          current: nextCurrent,
+        }
       } finally {
         maintenanceSignal.removeEventListener('abort', abort)
       }
@@ -1047,7 +1125,8 @@ export function apply(ctx) {
     name: 'branch_switcher',
     description: 'List local Git branches (action: list), switch an existing local branch before the first message (action: switch with branch, root, and current from list), or safely pull configured upstream updates for a branch after zero-side-effect conflict pre-check (action: pull with branch). Does not create branches, guess remotes, stash, reset, or leave partial merges.',
     parameters: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'switch', 'pull'] }, branch: { type: 'string' },
+      action: { type: 'string', enum: ['list', 'switch', 'pull', 'create'] }, branch: { type: 'string' },
+      startPoint: { type: 'string' },
       root: { type: 'string' }, cwd: { type: 'string' },
       current: { oneOf: [{ type: 'string' }, { type: 'null' }] },
     }, required: ['action'], additionalProperties: false },

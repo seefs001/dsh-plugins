@@ -34,7 +34,7 @@ function parseRaw(raw) {
   return files
 }
 
-async function worktreeValues(repoRoot, paths, git) {
+async function worktreeValues(repoRoot, paths, git, options = {}) {
   const values = new Map()
   if (!paths.size) return values
   const [fileMode, format] = await Promise.all([
@@ -43,23 +43,51 @@ async function worktreeValues(repoRoot, paths, git) {
   ])
   const standard = []
   const files = [...paths.keys()]
-  for (let start = 0; start < files.length; start += 32) {
-    const batch = files.slice(start, start + 32)
-    const modes = await Promise.all(batch.map(async file => {
-      if (file.endsWith('/') || file.includes('\uFFFD')) throw new OpError(409, `Cannot verify nested repository or path: ${file}`)
-      const absolute = path.join(repoRoot, file)
-      const info = await lstat(absolute)
-      if (info.isSymbolicLink()) {
-        const link = await readlink(absolute, { encoding: 'buffer' })
-        const id = createHash(format.stdout.trim()).update(`blob ${link.length}\0`).update(link).digest('hex')
-        values.set(file, `120000:${id}`)
-        return null
-      }
-      if (!info.isFile()) throw new OpError(409, `Cannot verify non-file change: ${file}`)
-      const mode = paths.get(file)
-      return mode || (fileMode.stdout.trim() !== 'false' && (info.mode & 0o100) ? '100755' : '100644')
-    }))
-    batch.forEach((file, i) => { if (modes[i]) standard.push({ file, mode: modes[i] }) })
+  if (options.remote) {
+    const useExecMode = fileMode.stdout.trim() !== 'false'
+    for (let start = 0; start < files.length; start += 32) {
+      const batch = files.slice(start, start + 32)
+      const modes = await Promise.all(batch.map(async file => {
+        if (file.endsWith('/') || file.includes('\uFFFD')) throw new OpError(409, `Cannot verify nested repository or path: ${file}`)
+        const declared = paths.get(file)
+        if (declared === '120000' || declared === '100755' || declared === '100644') return declared
+        const info = typeof options.statFile === 'function' ? await options.statFile(repoRoot, file, options.signal) : null
+        if (info?.isSymbolicLink === true || info?.type === 'symlink' || info?.kind === 'symlink') {
+          if (typeof info.linkTarget === 'string') {
+            const link = Buffer.from(info.linkTarget, 'utf8')
+            const id = createHash(format.stdout.trim()).update(`blob ${link.length}\0`).update(link).digest('hex')
+            values.set(file, `120000:${id}`)
+            return null
+          }
+          return '120000'
+        }
+        if (info && (info.isDirectory === true || info.type === 'directory' || info.kind === 'directory')) {
+          throw new OpError(409, `Cannot verify non-file change: ${file}`)
+        }
+        const modeBits = typeof info?.mode === 'number' ? info.mode : 0
+        return declared || (useExecMode && (modeBits & 0o100) ? '100755' : '100644')
+      }))
+      batch.forEach((file, i) => { if (modes[i]) standard.push({ file, mode: modes[i] }) })
+    }
+  } else {
+    for (let start = 0; start < files.length; start += 32) {
+      const batch = files.slice(start, start + 32)
+      const modes = await Promise.all(batch.map(async file => {
+        if (file.endsWith('/') || file.includes('\uFFFD')) throw new OpError(409, `Cannot verify nested repository or path: ${file}`)
+        const absolute = path.join(repoRoot, file)
+        const info = await lstat(absolute)
+        if (info.isSymbolicLink()) {
+          const link = await readlink(absolute, { encoding: 'buffer' })
+          const id = createHash(format.stdout.trim()).update(`blob ${link.length}\0`).update(link).digest('hex')
+          values.set(file, `120000:${id}`)
+          return null
+        }
+        if (!info.isFile()) throw new OpError(409, `Cannot verify non-file change: ${file}`)
+        const mode = paths.get(file)
+        return mode || (fileMode.stdout.trim() !== 'false' && (info.mode & 0o100) ? '100755' : '100644')
+      }))
+      batch.forEach((file, i) => { if (modes[i]) standard.push({ file, mode: modes[i] }) })
+    }
   }
   for (let start = 0; start < standard.length; start += 64) {
     const batch = standard.slice(start, start + 64)
@@ -75,7 +103,7 @@ async function worktreeValues(repoRoot, paths, git) {
 
 const RAW = ['diff', '--raw', '-z', '--no-renames', '--no-abbrev', '--no-ext-diff', '--ignore-submodules=none']
 
-export async function readChanges(repoRoot, git) {
+export async function readChanges(repoRoot, git, options = {}) {
   const [cached, local, others] = await Promise.all([
     git([...RAW, '--cached']),
     git(RAW),
@@ -89,7 +117,7 @@ export async function readChanges(repoRoot, git) {
     if (change.value) paths.set(file, change.mode)
   }
   for (const file of untracked) paths.set(file, null)
-  const values = await worktreeValues(repoRoot, paths, git)
+  const values = await worktreeValues(repoRoot, paths, git, options)
   const all = new Set([...staged.keys(), ...unstaged.keys(), ...untracked])
   const expected = []
   const entries = [...all].toSorted().map(file => {

@@ -13,6 +13,17 @@ import {
   workspaceMainPath,
   writeRoAtomic,
 } from './projects.js'
+import {
+  getDaemonRegistry,
+  getMachineMetadata,
+  isRemoteMachineId,
+  listMachinesSnapshot,
+  remoteInspectWorktree,
+  remoteRemoveWorktree,
+  remoteStat,
+  resolveSessionRemote,
+  resolveWorkspaceRemote,
+} from './daemon.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -63,6 +74,31 @@ async function runGit(cwd, args) {
 }
 
 async function inspect(ctx, workspace) {
+  const remote = resolveWorkspaceRemote(ctx, workspace)
+  if (remote) {
+    const registry = getDaemonRegistry(ctx)
+    const meta = getMachineMetadata(registry, remote.machineId)
+    const row = {
+      workspaceId: workspace.id,
+      path: remote.path || workspaceMainPath(ctx, workspace),
+      kind: remote.kind,
+      ...meta,
+    }
+    if (!row.path) return { ...row, status: 'missing' }
+    if (!registry) return { ...row, status: 'unavailable', code: 'DAEMON_REGISTRY_UNAVAILABLE' }
+    if (meta.machineStatus === 'offline' || meta.machineStatus === 'revoked' || meta.machineStatus === 'archived') {
+      return { ...row, status: 'unavailable', code: 'MACHINE_OFFLINE' }
+    }
+    try {
+      const entry = await remoteStat(registry, remote.machineId, row.path)
+      if (!entry.exists) return { ...row, status: 'missing' }
+      return { ...row, status: entry.isDirectory ? 'directory' : 'not-directory' }
+    } catch (error) {
+      if (error?.code === 'ENOENT' || error?.code === 'NOT_FOUND') return { ...row, status: 'missing' }
+      if (error?.code === 'ENOTDIR') return { ...row, status: 'not-directory' }
+      return { ...row, status: 'unavailable', code: error?.code ?? 'DAEMON_ERROR' }
+    }
+  }
   const path = workspaceMainPath(ctx, workspace)
   const row = { workspaceId: workspace.id, path }
   if (!path) return { ...row, status: 'missing' }
@@ -76,12 +112,18 @@ async function inspect(ctx, workspace) {
   }
 }
 
-async function inspectWorktree(cwd, cache) {
+async function inspectWorktree(cwd, cache, remote = null) {
+  const cacheKey = remote?.machineId ? `${remote.machineId}:${cwd}` : cwd
   const now = Date.now()
-  const hit = cache.get(cwd)
+  const hit = cache.get(cacheKey)
   if (hit && now - hit.at < GIT_CACHE_TTL_MS) {
-    putGitCache(cache, cwd, hit)
+    putGitCache(cache, cacheKey, hit)
     return hit.value
+  }
+  if (remote?.machineId && remote.registry) {
+    const value = await remoteInspectWorktree(remote.registry, remote.machineId, cwd)
+    putGitCache(cache, cacheKey, { at: now, value })
+    return value
   }
   try {
     const raw = await runGit(cwd, ['rev-parse', '--git-dir', '--git-common-dir', '--abbrev-ref', 'HEAD'])
@@ -89,18 +131,18 @@ async function inspectWorktree(cwd, cache) {
     const [gitDir, commonDir, branch] = lines
     if (!isLinkedWorktreePaths(gitDir, commonDir, cwd)) {
       const value = { linked: false, clean: false, branch: '' }
-      putGitCache(cache, cwd, { at: now, value })
+      putGitCache(cache, cacheKey, { at: now, value })
       return value
     }
     const statusOut = await runGit(cwd, ['status', '--porcelain=v1'])
     const clean = statusOut.trim().length === 0
     const commonAbs = resolve(cwd, commonDir)
     const value = { linked: true, clean, branch: branch || '', mainRoot: dirname(commonAbs) }
-    putGitCache(cache, cwd, { at: now, value })
+    putGitCache(cache, cacheKey, { at: now, value })
     return value
   } catch {
     const value = { linked: false, clean: false, branch: '' }
-    putGitCache(cache, cwd, { at: now, value })
+    putGitCache(cache, cacheKey, { at: now, value })
     return value
   }
 }
@@ -138,8 +180,11 @@ async function activeScope(ctx, sessions, currentSessionId) {
   for (const s of sessions) if (s.running) ids.add(s.sessionId)
   try {
     const roots = await mapPool([...ids], SCAN_CONCURRENCY, async id => {
-      const cwd = await resolveSessionCwd(ctx, id)
-      return cwd ? realpath(cwd) : null
+      const remote = resolveSessionRemote(ctx, id)
+      const cwd = (await resolveSessionCwd(ctx, id)) || remote?.path || ''
+      if (!cwd) return null
+      if (remote?.machineId) return { machineId: remote.machineId, path: cwd }
+      return { machineId: '', path: await realpath(cwd) }
     })
     return roots.every(Boolean) ? { ids, roots } : null
   } catch {
@@ -153,10 +198,15 @@ async function worktreeInUse(ctx, ws, currentWorkspaceId, scope) {
   const ids = ws.sessionIds ?? []
   if (ids.some(id => scope.ids.has(id))) return true
   try {
-    const wsPath = workspaceMainPath(ctx, ws)
+    const remote = resolveWorkspaceRemote(ctx, ws)
+    const wsPath = remote?.path || workspaceMainPath(ctx, ws)
     if (!wsPath) return null
-    const root = await realpath(wsPath)
-    if (scope.roots.some(cwd => isWithinDir(root, cwd))) return true
+    if (remote?.machineId) {
+      if (scope.roots.some(entry => entry.machineId === remote.machineId && isWithinDir(wsPath, entry.path))) return true
+    } else {
+      const root = await realpath(wsPath)
+      if (scope.roots.some(entry => !entry.machineId && isWithinDir(root, entry.path))) return true
+    }
     const jobs = ctx.get?.('jobs')
     if (jobs && ids.some(id => jobs.list(id).some(job => job.owner === id && job.status === 'running'))) return true
     return false
@@ -230,12 +280,31 @@ export function apply(ctx) {
       try {
         const checks = []
         for (const workspace of ctx.workspaceRegistry.list()) checks.push(await inspect(ctx, workspace))
-        sendJson(res, 200, { checks })
+        const daemonRegistry = getDaemonRegistry(ctx)
+        sendJson(res, 200, {
+          checks,
+          ...(daemonRegistry ? { machines: listMachinesSnapshot(ctx) } : {}),
+        })
       } catch (error) {
         sendJson(res, 503, { message: error.message ?? String(error) })
       }
     },
   }), 'workspace-manager: directory checks')
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: '/workspace-manager/machines',
+    handler: async (req, res, peer) => {
+      if (rejected(res, peer)) return
+      if (req.method !== 'GET') return sendJson(res, 405, { message: 'GET only' }, { allow: 'GET' })
+      const daemonRegistry = getDaemonRegistry(ctx)
+      sendJson(res, 200, {
+        ok: true,
+        available: Boolean(daemonRegistry),
+        machines: listMachinesSnapshot(ctx),
+      })
+    },
+  }), 'workspace-manager: daemon machines')
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
@@ -262,7 +331,10 @@ export function apply(ctx) {
           const inUse = await worktreeInUse(ctx, ws, currentWorkspaceId, scope)
           if (inUse === null) worktreesUnverified = true
           if (inUse !== false) return { ws, check, wt: null }
-          return { ws, check, wt: await inspectWorktree(check.path, gitCache) }
+          const remoteInfo = isRemoteMachineId(check.machineId)
+            ? { machineId: check.machineId, registry: getDaemonRegistry(ctx) }
+            : null
+          return { ws, check, wt: await inspectWorktree(check.path, gitCache, remoteInfo) }
         })
         for (const { ws, check, wt } of inspected) {
           if (check.status === 'missing' || check.status === 'not-directory') {
@@ -273,6 +345,11 @@ export function apply(ctx) {
                 path: check.path,
                 status: check.status,
                 sessionCount: Array.isArray(ws.sessionIds) ? ws.sessionIds.length : 0,
+                ...(check.machineId ? {
+                  machineId: check.machineId,
+                  machineLabel: check.machineLabel,
+                  machineStatus: check.machineStatus,
+                } : {}),
               })
             }
             continue
@@ -284,6 +361,11 @@ export function apply(ctx) {
               path: check.path,
               branch: wt.branch,
               sessionCount: Array.isArray(ws.sessionIds) ? ws.sessionIds.length : 0,
+              ...(check.machineId ? {
+                machineId: check.machineId,
+                machineLabel: check.machineLabel,
+                machineStatus: check.machineStatus,
+              } : {}),
             })
           }
         }
@@ -368,8 +450,14 @@ export function apply(ctx) {
           return sendJson(res, 409, { message: 'Cannot verify the current session and workspace; skipped for safety' })
         }
         if (listed.id === body.currentWorkspaceId) return sendJson(res, 409, { message: 'Cannot remove the active workspace' })
-        gitCache.delete(targetPath)
-        const wt = await inspectWorktree(targetPath, gitCache)
+        const remote = resolveWorkspaceRemote(ctx, listed)
+        const daemonRegistry = remote ? getDaemonRegistry(ctx) : null
+        if (remote && !daemonRegistry) {
+          return sendJson(res, 503, { message: 'Daemon registry unavailable for remote worktree removal' })
+        }
+        const cacheKey = remote ? `${remote.machineId}:${targetPath}` : targetPath
+        gitCache.delete(cacheKey)
+        const wt = await inspectWorktree(targetPath, gitCache, remote ? { machineId: remote.machineId, registry: daemonRegistry } : null)
         if (!wt.linked) return sendJson(res, 400, { message: 'Directory is not a linked Git worktree' })
         if (!wt.clean) return sendJson(res, 409, { message: 'Worktree has uncommitted changes; skipped for safety' })
         try {
@@ -379,8 +467,12 @@ export function apply(ctx) {
           const inUse = await worktreeInUse(ctx, current, body.currentWorkspaceId, scope)
           if (inUse === null) return sendJson(res, 503, { message: 'Unable to verify active sessions; skipped for safety' })
           if (inUse) return sendJson(res, 409, { message: 'Worktree is in use by a session or background job' })
-          await runGit(wt.mainRoot, ['worktree', 'remove', targetPath])
-          gitCache.delete(targetPath)
+          if (remote) {
+            await remoteRemoveWorktree(daemonRegistry, remote.machineId, wt.mainRoot, targetPath)
+          } else {
+            await runGit(wt.mainRoot, ['worktree', 'remove', targetPath])
+          }
+          gitCache.delete(cacheKey)
           return sendJson(res, 200, { ok: true })
         } catch (error) {
           return sendJson(res, 500, { message: error?.message ?? String(error) })

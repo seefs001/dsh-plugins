@@ -192,7 +192,9 @@ window.__ModuleLoader__.load({
 
         const statusOf = row => {
           const check = view.checks.get(row.workspaceId)
-          return check?.path === row.path ? check.status : 'unchecked'
+          return check && (check.path === row.path || (check.machineId && check.workspaceId === row.workspaceId))
+            ? check.status
+            : 'unchecked'
         }
 
         const counts = React.useMemo(() => {
@@ -216,7 +218,8 @@ window.__ModuleLoader__.load({
             if (filter === 'invalid' && !isInvalid(status)) return false
             if (filter === 'unavailable' && status !== 'unavailable') return false
             if (!search) return true
-            return `${row.title}\n${row.path}`.toLocaleLowerCase().includes(search)
+            const check = view.checks.get(row.workspaceId)
+            return `${row.title}\n${row.path}\n${check?.machineLabel ?? ''}\n${check?.machineId ?? ''}`.toLocaleLowerCase().includes(search)
           })
           return filtered.toSorted((a, b) => {
             if (sortBy === 'sessions') return b.sessionIds.length - a.sessionIds.length || a.title.localeCompare(b.title)
@@ -492,9 +495,18 @@ window.__ModuleLoader__.load({
                   hasFilters ? h(Button, { size: 'sm', variant: 'outline', onClick: () => { setQuery(''); setFilter('all') } }, t('resetFilters')) : null))
                 : h('ul', { className: 'wm-list', ref: listRef }, rows.map((row, idx) => {
                   const check = view.checks.get(row.workspaceId)
-                  const status = check?.path === row.path ? check.status : 'unchecked'
+                  const status = statusOf(row)
                   const checked = selected.has(row.workspaceId)
                   const sessionCount = row.sessionIds.length
+                  const machineId = check?.machineId || row.machineId || ''
+                  const machineLabel = check?.machineLabel || row.machineLabel || machineId
+                  const machineStatus = check?.machineStatus || ''
+                  const machineOnline = check?.machineOnline === true || machineStatus === 'online'
+                  const machineDot = machineOnline ? 'done' : (machineStatus === 'revoked' ? 'error' : 'idle')
+                  const machineTone = machineOnline ? 'success' : (machineStatus === 'revoked' ? 'danger' : 'warning')
+                  const machineStateText = machineOnline
+                    ? t('machineOnline')
+                    : (machineStatus === 'revoked' ? t('machineRevoked') : (machineStatus === 'offline' ? t('machineOffline') : t('machineRemote')))
                   return h('li', {
                     key: row.workspaceId,
                     'data-wm-idx': idx,
@@ -535,6 +547,10 @@ window.__ModuleLoader__.load({
                     h('div', { className: 'wm-details' },
                       h('div', { className: 'wm-row-top' },
                         h('span', { className: 'wm-name' }, row.title),
+                        machineId ? h(Tag, { tone: machineTone },
+                          h('span', { className: 'wm-tag-inner' },
+                            h(StateDot, { state: machineDot, size: 7 }),
+                            `${machineLabel} · ${machineStateText}`)) : null,
                         status !== 'directory' ? h(Tag, { tone: STATUS_TAG[status] ?? 'outline' },
                           h('span', { className: 'wm-tag-inner' },
                             h(StateDot, { state: view.scanning && status === 'unchecked' ? 'ongoing' : STATUS_DOT[status] ?? 'idle', size: view.scanning && status === 'unchecked' ? undefined : 7 }),

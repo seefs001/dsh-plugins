@@ -129,6 +129,10 @@ window.__ModuleLoader__.load({
       mpLoading: 'Loading…',
       mpFailed: 'Failed to update projects',
       mpCountChip: '+{n}',
+      machineOnline: 'Online',
+      machineOffline: 'Offline',
+      machineRevoked: 'Revoked',
+      machineRemote: 'Remote',
     }
     const ZH = {
       panel: '工作区管理',
@@ -248,6 +252,10 @@ window.__ModuleLoader__.load({
       mpLoading: '加载中…',
       mpFailed: '更新项目列表失败',
       mpCountChip: '+{n}',
+      machineOnline: '在线',
+      machineOffline: '离线',
+      machineRevoked: '已撤销',
+      machineRemote: '远端',
     }
 
     const useSource = source => React.useSyncExternalStore(

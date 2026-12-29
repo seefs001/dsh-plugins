@@ -76,6 +76,15 @@ import {
 } from './links.js'
 import { createGitHubMaterializer } from './materializer.js'
 import { encodeTreeRefSegment, extractReadIntents } from './virtual-path.js'
+import {
+  detectCacheKey,
+  detectRemoteGitHubRepo,
+  getDaemonRegistry,
+  isRemoteMachineId,
+  lookupExtraWorkspaceEntries,
+  resolveSessionContextWithMachine,
+  resolveSessionMachineId,
+} from './daemon-git.js'
 
 export const name = 'github-panel'
 export const inject = ['storageDomain', 'workingDirectory']
@@ -610,57 +619,24 @@ export function apply(ctx, config = {}) {
   }
 
   async function resolveSessionContext(sessionId) {
-    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 200) {
-      return { cwd: '', session: null }
-    }
-    try {
-      const liveAgent = ctx.get?.('agents')?.get?.(sessionId)
-      if (liveAgent?.session) {
-        const session = liveAgent.session
-        const cwd = ctx.workingDirectory.get(session) ?? session?.header?.cwd ?? ''
-        return { cwd, session }
-      }
-      const liveSession = ctx.get?.('sessions')?.get?.(sessionId)
-      if (liveSession) {
-        const cwd = ctx.workingDirectory.get(liveSession) ?? liveSession?.header?.cwd ?? ''
-        return { cwd, session: liveSession }
-      }
-      const sessionQuery = ctx.get?.('sessionQuery')
-      if (typeof sessionQuery?.readSession === 'function') {
-        const snapshot = await sessionQuery.readSession(sessionId)
-        if (!snapshot?.session) return { cwd: '', session: null }
-        const events = Array.isArray(snapshot.events) ? snapshot.events : []
-        let cwd = ''
-        for (let i = events.length - 1; i >= 0; i -= 1) {
-          const ev = events[i]
-          if (ev?.type === 'workspace-root/change' && typeof ev.data?.cwd === 'string' && ev.data.cwd) {
-            cwd = ev.data.cwd
-            break
-          }
-        }
-        if (!cwd) cwd = snapshot.session.cwd ?? ''
-        return {
-          cwd,
-          session: {
-            id: snapshot.session.id ?? sessionId,
-            header: snapshot.session,
-            snapshotEvents: () => events,
-          },
-        }
-      }
-      const resolved = await ctx.get?.('sessionController')?.resolveAgent?.(sessionId)
-      if (!resolved || 'error' in resolved || !resolved.agent) return { cwd: '', session: null }
-      const session = resolved.agent.session
-      const cwd = ctx.workingDirectory.get(session) ?? session?.header?.cwd ?? ''
-      return { cwd, session }
-    } catch {
-      return { cwd: '', session: null }
-    }
+    return resolveSessionContextWithMachine(ctx, sessionId)
   }
 
-  async function resolveRepoForCwd(cwd, force, signal) {
+  async function resolveRepoForCwd(cwd, force, signal, machineId = '', sessionId = '') {
     if (!cwd) return null
-    return detectCache.load(cwd, DETECT_TTL_MS, force, () => detectGitHubRepo(cwd, allowedHosts, sharedSignal()), signal, { staleWhileRevalidate: true })
+    const cacheKey = detectCacheKey(cwd, machineId)
+    const daemonRegistry = isRemoteMachineId(machineId) ? getDaemonRegistry(ctx) : null
+    if (daemonRegistry) {
+      return detectCache.load(
+        cacheKey,
+        DETECT_TTL_MS,
+        force,
+        () => detectRemoteGitHubRepo({ daemonRegistry, machineId: machineId.trim(), cwd, allowedHosts, signal: sharedSignal(), sessionId }),
+        signal,
+        { staleWhileRevalidate: true },
+      )
+    }
+    return detectCache.load(cacheKey, DETECT_TTL_MS, force, () => detectGitHubRepo(cwd, allowedHosts, sharedSignal()), signal, { staleWhileRevalidate: true })
   }
 
   async function loadOverview(target, force, signal, { staleWhileRevalidate = false } = {}) {
@@ -750,63 +726,26 @@ export function apply(ctx, config = {}) {
     logger: ctx.logger,
   })
 
-  function lookupExtraWorkspaceDirs(sessionId, primaryCwd = '') {
-    if (!sessionId) return []
-    const out = []
-    const seen = new Set()
-    const add = value => {
-      const clean = typeof value === 'string' ? value.trim() : ''
-      if (!clean || clean === primaryCwd || seen.has(clean)) return
-      seen.add(clean)
-      out.push(clean)
-    }
-    const wsReg = ctx.get?.('workspaceRegistry')
-    if (typeof wsReg?.environments?.get === 'function') {
-      try {
-        const ws = typeof wsReg.resolveBySession === 'function'
-          ? wsReg.resolveBySession(sessionId)
-          : (wsReg.list?.() ?? []).find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
-        const env = ws?.defaultEnvironmentId ? wsReg.environments.get(ws.defaultEnvironmentId) : null
-        const resources = Array.isArray(env?.resources) ? env.resources : []
-        const exclude = new Set([primaryCwd].filter(Boolean))
-        const live = ctx.get?.('sessions')?.get?.(sessionId)
-        if (live?.header?.cwd) exclude.add(live.header.cwd)
-        if (exclude.size === 0 && typeof resources[0]?.path === 'string') exclude.add(resources[0].path)
-        for (const resource of resources) {
-          if (resource?.kind && resource.kind !== 'dir') continue
-          if (typeof resource?.path === 'string' && !exclude.has(resource.path)) add(resource.path)
-        }
-      } catch {}
-    }
-    const lookup = globalThis[WORKSPACE_PROJECTS_LOOKUP_KEY]
-    if (typeof lookup === 'function') {
-      try {
-        const dirs = lookup(sessionId)
-        if (Array.isArray(dirs)) {
-          for (const d of dirs) add(d)
-        }
-      } catch {}
-    }
-    return out
-  }
-
   async function hydrateSessionViews(session) {
     if (!session || lifetime.signal.aborted) return
     const sessionId = typeof session.id === 'string' ? session.id.trim() : ''
     if (!validSessionId(sessionId)) return
     const primaryCwd = ctx.workingDirectory.get(session) ?? session.header?.cwd ?? ''
-    const extraDirs = lookupExtraWorkspaceDirs(sessionId, primaryCwd)
-    const dirs = []
+    const primaryMachineId = resolveSessionMachineId(ctx, sessionId, session)
+    const extraEntries = lookupExtraWorkspaceEntries(ctx, sessionId, primaryCwd, primaryMachineId, WORKSPACE_PROJECTS_LOOKUP_KEY)
+    const dirEntries = []
     const seenDirs = new Set()
-    for (const rawDir of [primaryCwd, ...extraDirs]) {
-      const clean = typeof rawDir === 'string' ? rawDir.trim() : ''
-      if (!clean || seenDirs.has(clean)) continue
-      seenDirs.add(clean)
-      dirs.push(clean)
+    for (const entry of [{ dir: primaryCwd, machineId: primaryMachineId }, ...extraEntries]) {
+      const clean = typeof entry?.dir === 'string' ? entry.dir.trim() : ''
+      const cleanMachine = isRemoteMachineId(entry?.machineId) ? entry.machineId.trim() : ''
+      const dedupeKey = `${cleanMachine}:${clean}`
+      if (!clean || seenDirs.has(dedupeKey)) continue
+      seenDirs.add(dedupeKey)
+      dirEntries.push({ dir: clean, machineId: cleanMachine })
     }
-    if (dirs.length === 0) return
+    if (dirEntries.length === 0) return
 
-    const sigKey = dirs.join('\0')
+    const sigKey = dirEntries.map(entry => `${entry.machineId}:${entry.dir}`).join('\0')
     const prev = sessionViewsHydrated.get(sessionId)
     if (prev && prev.key === sigKey && Date.now() - prev.at < SESSION_VIEWS_DEDUPE_MS) return
     sessionViewsHydrated.delete(sessionId)
@@ -819,9 +758,9 @@ export function apply(ctx, config = {}) {
 
     const detectSignal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(HYDRATE_TIMEOUT_MS)])
     const settled = await Promise.allSettled(
-      dirs.map(async (dir, idx) => {
-        const target = await resolveRepoForCwd(dir, false, detectSignal)
-        return target ? { ...target, cwd: dir, primary: idx === 0 && dir === primaryCwd } : null
+      dirEntries.map(async (entry, idx) => {
+        const target = await resolveRepoForCwd(entry.dir, false, detectSignal, entry.machineId, sessionId)
+        return target ? { ...target, cwd: entry.dir, primary: idx === 0 && entry.dir === primaryCwd } : null
       }),
     )
     if (lifetime.signal.aborted) return
@@ -981,7 +920,8 @@ export function apply(ctx, config = {}) {
         if (!session) return ''
         const cwd = ctx.workingDirectory.get(session) ?? session.header?.cwd ?? ''
         if (!cwd) return ''
-        const target = detectCache.peek(cwd)
+        const machineId = resolveSessionMachineId(ctx, session.id ?? '', session)
+        const target = detectCache.peek(detectCacheKey(cwd, machineId))
         if (!target?.fullName) return ''
         const hostNote = target.host && target.host !== 'github.com' ? `, host: ${target.host}` : ''
         return `GitHub repository: ${target.fullName}${hostNote} (${target.url}).`
@@ -996,8 +936,10 @@ export function apply(ctx, config = {}) {
     const alreadyInjected = messages.some(message => message?.source?.kind === GITHUB_REF_SOURCE_KIND)
     const session = agent?.session
     const cwd = session ? (ctx.workingDirectory.get(session) ?? session.header?.cwd ?? '') : ''
-    const freshTarget = cwd ? detectCache.get(cwd) : null
-    const knownTarget = freshTarget !== undefined ? freshTarget : (cwd ? detectCache.peek(cwd) : null)
+    const machineId = session ? resolveSessionMachineId(ctx, session.id ?? '', session) : ''
+    const detectKey = cwd ? detectCacheKey(cwd, machineId) : ''
+    const freshTarget = detectKey ? detectCache.get(detectKey) : null
+    const knownTarget = freshTarget !== undefined ? freshTarget : (detectKey ? detectCache.peek(detectKey) : null)
     let target = knownTarget ?? null
     const userMessages = alreadyInjected ? [] : messages.filter(message => message?.source?.kind === 'user')
     const hasLinkOrRef = userMessages.some(message =>
@@ -1010,7 +952,7 @@ export function apply(ctx, config = {}) {
     const needsDetect = cwd && (knownTarget === undefined || (hasLinkOrRef && freshTarget === undefined))
     if (needsDetect) {
       const detectSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(PRE_STEP_TIMEOUT_MS)])
-      try { target = await resolveRepoForCwd(cwd, false, detectSignal) } catch { target = knownTarget ?? null }
+      try { target = await resolveRepoForCwd(cwd, false, detectSignal, machineId, session?.id ?? '') } catch { target = knownTarget ?? null }
     }
     const sessionId = typeof session?.id === 'string' ? session.id : ''
     if (target && validSessionId(sessionId)) {
@@ -1366,11 +1308,11 @@ export function apply(ctx, config = {}) {
           const params = parseQuery(req)
           const sessionId = params.get('sessionId') ?? ''
           const force = params.get('refresh') === '1'
-          const [{ cwd, session }, links] = await Promise.all([
+          const [{ cwd, session, machineId }, links] = await Promise.all([
             resolveSessionContext(sessionId),
             readSessionLinks(sessionId),
           ])
-          const target = await resolveRepoForCwd(cwd, force, signal)
+          const target = await resolveRepoForCwd(cwd, force, signal, machineId, sessionId)
           const cacheOnly = !force && !autoFetch
 
           const loadCachedOverview = async repoTarget => {
@@ -1486,8 +1428,8 @@ export function apply(ctx, config = {}) {
             return
           }
 
-          const { cwd, session } = await resolveSessionContext(sessionId)
-          const target = await resolveRepoForCwd(cwd, false, signal)
+          const { cwd, session, machineId } = await resolveSessionContext(sessionId)
+          const target = await resolveRepoForCwd(cwd, false, signal, machineId, sessionId)
 
           let parsedRef = null
           let isCustomInput = false
@@ -1649,8 +1591,8 @@ export function apply(ctx, config = {}) {
           if (host || owner || repo) {
             target = validateRepoTarget(host ?? '', owner ?? '', repo ?? '', allowedHosts)
           } else {
-            const { cwd } = await resolveSessionContext(sessionId)
-            target = await resolveRepoForCwd(cwd, false, signal)
+            const { cwd, machineId } = await resolveSessionContext(sessionId)
+            target = await resolveRepoForCwd(cwd, false, signal, machineId, sessionId)
             resolvedFromSession = Boolean(target)
           }
           if (!target) {
@@ -1995,8 +1937,9 @@ export function apply(ctx, config = {}) {
         const session = exec?.agent?.session ?? null
         const sessionId = typeof session?.id === 'string' ? session.id : ''
         const cwd = session ? (ctx.workingDirectory.get(session) ?? session.header?.cwd ?? '') : ''
+        const machineId = session ? resolveSessionMachineId(ctx, sessionId, session) : ''
 
-        let sessionTarget = cwd ? detectCache.peek(cwd) ?? null : null
+        let sessionTarget = cwd ? detectCache.peek(detectCacheKey(cwd, machineId)) ?? null : null
         let target = null
         if (typeof args?.repo === 'string' && args.repo.trim()) {
           const rawRepo = args.repo.trim()
@@ -2024,7 +1967,7 @@ export function apply(ctx, config = {}) {
             )
           }
         } else {
-          sessionTarget = await resolveRepoForCwd(cwd, false, signal)
+          sessionTarget = await resolveRepoForCwd(cwd, false, signal, machineId, sessionId)
           target = sessionTarget
           if (!target) {
             throw new Error('No GitHub repository detected for the current workspace. Pass repo ("owner/repo") explicitly.')
