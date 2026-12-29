@@ -59,6 +59,21 @@ import {
   peekMainRepoRoot,
   resolveMainRepoRoot,
 } from './dsh-fs.js'
+import {
+  checkBashDshFsAndPolicy,
+  checkReadOnlyDshFsViolation,
+  evaluatePolicyPathAccess,
+  executeDshFsListTool,
+  executeDshFsReadTool,
+  getCoreDshFsService,
+  isDshFsUriLike,
+  policyDenialToEnvelope,
+  readViaCoreDshFs,
+  registerRemoteDshFsGuard,
+  resolveDshFsTarget,
+  resolveExecutionPolicy,
+  writeViaCoreDshFs,
+} from './remote-dsh-fs.js'
 
 export { Config }
 export const name = 'pi-tools'
@@ -261,9 +276,12 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         const operations = remoteInfo
           ? createRemoteOperations(ctx, exec, remoteInfo, config)
           : createOperations(ctx, exec, cwd, config)
-        const resolveTargetPath = rawPath => remoteInfo
-          ? resolveRemoteInputPath(rawPath, cwd, remoteInfo.platform, remoteInfo.home)
-          : resolveToCwd(rawPath, cwd)
+        const resolveTargetPath = rawPath => {
+          if (isDshFsUriLike(rawPath)) return rawPath
+          return remoteInfo
+            ? resolveRemoteInputPath(rawPath, cwd, remoteInfo.platform, remoteInfo.home)
+            : resolveToCwd(rawPath, cwd)
+        }
         const trackerKey = remoteInfo ? `${exec.host.id}:${cwd}` : cwd
         const trackerPath = targetPath => remoteInfo ? `${exec.host.id}:${targetPath}` : targetPath
         let readBuffer
@@ -283,8 +301,54 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
         const bus = getDshFsBus()
         const sessionId = exec.agent?.session?.id
         const matchOptions = editOptionsOf(config)
-        const performValidatedWrite = async (rawPath, text, beforeText, origWrite) => {
-          const targetPath = resolveTargetPath(rawPath)
+        const performValidatedWrite = async (rawPath, text, beforeText, origWrite, expectedRev) => {
+          const isUri = isDshFsUriLike(rawPath)
+          const targetPath = isUri ? rawPath : resolveTargetPath(rawPath)
+          const dshTarget = resolveDshFsTarget(rawPath, isUri ? '' : targetPath, {
+            remoteHome: remoteInfo?.home,
+            allowAreaRoot: true,
+          })
+          if (remoteInfo || dshTarget.isDshFs) {
+            const roViolation = checkReadOnlyDshFsViolation(rawPath, isUri ? '' : targetPath, {
+              remoteHome: remoteInfo?.home,
+            })
+            if (roViolation) {
+              return { committedFile: null, commitReceipt: null, interceptedError: roViolation }
+            }
+          }
+          if (dshTarget.isDshFs) {
+            if (!dshTarget.parsed.ok) {
+              return {
+                committedFile: null,
+                commitReceipt: null,
+                interceptedError: {
+                  code: dshTarget.parsed.code,
+                  path: rawPath,
+                  hint: dshTarget.parsed.message,
+                },
+              }
+            }
+            if (remoteInfo || dshTarget.explicitUri || getCoreDshFsService(ctx)) {
+              return writeViaCoreDshFs(ctx, dshTarget.parsed, text, {
+                exec,
+                remoteInfo,
+                beforeText,
+                expectedRev,
+                cwd,
+              })
+            }
+          }
+          const policy = resolveExecutionPolicy(ctx, exec, cwd)
+          if (policy) {
+            const decision = evaluatePolicyPathAccess(policy, targetPath, 'write', remoteInfo?.daemonHomeDir)
+            if (!decision.allowed) {
+              return {
+                committedFile: null,
+                commitReceipt: null,
+                interceptedError: policyDenialToEnvelope(decision, policy, targetPath),
+              }
+            }
+          }
           if (remoteInfo) {
             await origWrite(targetPath, text)
             return {
@@ -417,7 +481,19 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           const isSloppyEdit = definition.name === 'edit' && typeof input.input === 'string' && !input.path && !input.edits
           if (definition.name === 'edit' && !isSloppyEdit) editBatch = input.edits
           try {
-            if (definition.name === 'bash' && config.bashInterceptor === true && typeof input.command === 'string') {
+            if (definition.name === 'bash' && typeof input.command === 'string') {
+              const bashPolicyError = checkBashDshFsAndPolicy(input.command, ctx, exec, cwd)
+              if (bashPolicyError) {
+                bashIntercepted = true
+                interceptedError = bashPolicyError
+                result = {
+                  isError: true,
+                  content: [{ type: 'text', text: formatValidationError(bashPolicyError) }],
+                  structuredContent: { ok: false, ...bashPolicyError },
+                }
+              }
+            }
+            if (!bashIntercepted && definition.name === 'bash' && config.bashInterceptor === true && typeof input.command === 'string') {
               const availableTools = executor?.loadout
                 ? ['read', 'edit', 'grep', 'find'].filter(toolName => executor.loadout.enabled(toolName, exec.agent, exec.toolStep))
                 : config.tools
@@ -431,8 +507,113 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 }
               }
             }
+            const rawInputPath = typeof input.path === 'string' ? input.path : ''
+            const directDshFsTarget = rawInputPath
+              ? resolveDshFsTarget(rawInputPath, '', { remoteHome: remoteInfo?.home, allowAreaRoot: true })
+              : { isDshFs: false, explicitUri: false, parsed: null }
+            const routeViaDshFs = directDshFsTarget.isDshFs && (
+              directDshFsTarget.explicitUri
+              || Boolean(remoteInfo)
+              || Boolean(getCoreDshFsService(ctx))
+            )
             if (bashIntercepted) {
               file = undefined
+            } else if (routeViaDshFs && definition.name === 'read') {
+              result = await executeDshFsReadTool(ctx, input, { exec, remoteInfo })
+              if (result?.readBuffer) readBuffer = result.readBuffer
+              if (result?.meta?.shape === 'paths') readDirMeta = result.meta
+              if (result?.selectorTarget) readSelectorInfo = result.selectorTarget
+            } else if (routeViaDshFs && definition.name === 'ls') {
+              result = await executeDshFsListTool(ctx, input, { exec, remoteInfo })
+              if (Array.isArray(result?.listedPaths)) capturedPaths = result.listedPaths
+            } else if (routeViaDshFs && definition.name === 'write') {
+              let expectedRev
+              if (directDshFsTarget.parsed?.ok && directDshFsTarget.parsed.relativePath) {
+                try {
+                  const existing = await readViaCoreDshFs(ctx, directDshFsTarget.parsed, { exec, remoteInfo })
+                  if (existing.kind === 'file') {
+                    capturedBeforeStatus = 'ok'
+                    capturedBefore = existing.content
+                    expectedRev = existing.rev
+                  }
+                } catch (err) {
+                  capturedBeforeStatus = err?.code === 'ENOENT' ? 'missing' : 'unreadable'
+                  capturedBefore = null
+                }
+              }
+              const outcome = await performValidatedWrite(rawInputPath, input.content, capturedBefore, async () => {}, expectedRev)
+              if (outcome.interceptedError) {
+                interceptedError = outcome.interceptedError
+                result = {
+                  isError: true,
+                  content: [{ type: 'text', text: formatValidationError(outcome.interceptedError) }],
+                  structuredContent: { ok: false, ...outcome.interceptedError },
+                }
+              } else {
+                committedFile = outcome.committedFile
+                commitReceipt = outcome.commitReceipt
+                result = {
+                  content: [{ type: 'text', text: `Successfully wrote to ${rawInputPath}` }],
+                  details: undefined,
+                }
+              }
+            } else if (routeViaDshFs && definition.name === 'edit' && !isSloppyEdit) {
+              if (!Array.isArray(input.edits) || input.edits.length === 0) {
+                throw new Error('Edit tool input is invalid. edits must contain at least one replacement.')
+              }
+              const roViolation = checkReadOnlyDshFsViolation(rawInputPath, '', { remoteHome: remoteInfo?.home })
+              if (roViolation) {
+                interceptedError = roViolation
+                result = {
+                  isError: true,
+                  content: [{ type: 'text', text: formatValidationError(roViolation) }],
+                  structuredContent: { ok: false, ...roViolation },
+                }
+              } else if (!directDshFsTarget.parsed?.ok) {
+                interceptedError = {
+                  code: directDshFsTarget.parsed?.code ?? 'DSH_FS_INVALID_URI',
+                  path: rawInputPath,
+                  hint: directDshFsTarget.parsed?.message ?? 'Invalid DSH-FS URI.',
+                }
+                result = {
+                  isError: true,
+                  content: [{ type: 'text', text: formatValidationError(interceptedError) }],
+                  structuredContent: { ok: false, ...interceptedError },
+                }
+              } else {
+                const existing = await readViaCoreDshFs(ctx, directDshFsTarget.parsed, { exec, remoteInfo })
+                if (existing.kind !== 'file') throw new Error(`Not a regular file: ${rawInputPath}`)
+                capturedBefore = existing.content
+                const buffer = Buffer.from(existing.content, 'utf8')
+                const resolved = resolveEditBatch(buffer, input.edits, { ...matchOptions, path: rawInputPath })
+                if (!resolved.ok) {
+                  editError = resolved.error
+                  result = resolved.error
+                } else {
+                  const editDiff = generateEditDiff(rawInputPath, resolved.normalizedContent, resolved.newContent, resolved.replacements)
+                  const finalContent = resolved.bom + (
+                    resolved.originalContent === resolved.normalizedContent
+                      ? resolved.newContent
+                      : applyReplacementsToOriginal(resolved.originalContent, resolved.replacements)
+                  )
+                  const outcome = await performValidatedWrite(rawInputPath, finalContent, existing.content, async () => {}, existing.rev)
+                  if (outcome.interceptedError) {
+                    interceptedError = outcome.interceptedError
+                    result = {
+                      isError: true,
+                      content: [{ type: 'text', text: formatValidationError(outcome.interceptedError) }],
+                      structuredContent: { ok: false, ...outcome.interceptedError },
+                    }
+                  } else {
+                    committedFile = outcome.committedFile
+                    commitReceipt = outcome.commitReceipt
+                    result = {
+                      content: [{ type: 'text', text: `Successfully replaced ${input.edits.length} block(s) in ${rawInputPath}.` }],
+                      details: editDiff,
+                    }
+                  }
+                }
+              }
             } else if (definition.name === 'grep') {
               result = await runGrep(input, operations.grep)
             } else if (useRemoteFsExecutor) {
@@ -441,7 +622,11 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 remoteInfo,
                 hostId: exec.host.id,
                 signal: exec.signal,
-                ...(definition.name === 'edit' ? { matchOptions } : {}),
+                ...(definition.name === 'edit' ? {
+                  matchOptions,
+                  performWrite: (rawPath, finalContent, before) => performValidatedWrite(rawPath, finalContent, before, origEditWrite),
+                  formatValidationError,
+                } : {}),
               })
               if (definition.name === 'read' && result?.meta?.shape === 'paths') readDirMeta = result.meta
               if (definition.name === 'read' && result?.selectorTarget) readSelectorInfo = result.selectorTarget
@@ -933,6 +1118,7 @@ export async function apply(ctx, rawConfig = {}) {
   void modelRuntime.warm().catch(() => {})
   registerAcpCodemodeBridge(ctx, config, createDirectTools, state, modelRuntime)
   scheduleStaleRunDirCleanup(ctx)
+  registerRemoteDshFsGuard(ctx)
   if (config.presentationOnly) {
     attachDshFsHostRuntime(ctx)
     registerOptionsRoute(ctx)
@@ -980,6 +1166,25 @@ export async function apply(ctx, rawConfig = {}) {
   loadout.sync()
   ctx.effect(() => {
     const tools = ctx.tools
+    if (typeof tools?.useMiddleware === 'function') {
+      const dispose = tools.useMiddleware(async (context, next) => {
+        const exec = context?.execution
+        const agent = exec?.agent
+        const toolStep = exec?.toolStep
+        if (agent && loadout.contains(agent) && toolStep) {
+          const releaseStep = executor.beginStepExecution(agent, toolStep)
+          try {
+            return await next()
+          } finally {
+            releaseStep()
+          }
+        }
+        return next()
+      })
+      return () => {
+        if (typeof dispose === 'function') dispose()
+      }
+    }
     if (typeof tools?.execute !== 'function') return () => {}
     const original = tools.execute
     const hadOwn = Object.hasOwn(tools, 'execute')
@@ -1013,7 +1218,7 @@ export async function apply(ctx, rawConfig = {}) {
         else delete tools.execute
       }
     }
-  }, 'pi-tools: execute compatibility')
+  }, 'pi-tools: execute middleware')
   ctx.effect(() => {
     const release = [
       registerPromptSectionRole('pi-tools:persona', PROMPT_SECTION_ROLES.runtimePreset),

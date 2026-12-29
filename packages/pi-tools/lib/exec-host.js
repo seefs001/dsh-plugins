@@ -707,7 +707,7 @@ function mutationQueueKey(hostId, targetPath, platform) {
   return `remote:${hostId ?? ''}:${normalized}`
 }
 
-export async function executeRemoteTool(name, input, { operations, remoteInfo, hostId, signal, matchOptions }) {
+export async function executeRemoteTool(name, input, { operations, remoteInfo, hostId, signal, matchOptions, performWrite, formatValidationError }) {
   const cwd = remoteInfo.cwd
   const platform = resolveRemotePlatform(remoteInfo.platform, cwd)
   const pathApi = platform === 'win32' ? win32 : posix
@@ -854,10 +854,27 @@ export async function executeRemoteTool(name, input, { operations, remoteInfo, h
         },
         readFile: targetPath => operations.edit.readFile(targetPath),
         writeFile: async (target, finalContent, beforeBuf) => {
+          const before = beforeBuf.length <= 2 * 1024 * 1024 && !beforeBuf.includes(0) ? beforeBuf.toString('utf8') : null
+          if (typeof performWrite === 'function') {
+            const outcome = await performWrite(target.absolutePath, finalContent, before)
+            if (outcome.interceptedError) {
+              return {
+                error: { ok: false, ...outcome.interceptedError },
+                errorText: typeof formatValidationError === 'function'
+                  ? formatValidationError(outcome.interceptedError)
+                  : String(outcome.interceptedError?.hint ?? outcome.interceptedError?.code ?? 'Write rejected'),
+              }
+            }
+            return {
+              committedFile: outcome.committedFile,
+              capturedBefore: before,
+              commitReceipt: outcome.commitReceipt,
+            }
+          }
           await operations.edit.writeFile(target.absolutePath, finalContent)
           return {
             committedFile: { path: target.absolutePath, text: finalContent, normalized: false },
-            capturedBefore: beforeBuf.length <= 2 * 1024 * 1024 && !beforeBuf.includes(0) ? beforeBuf.toString('utf8') : null,
+            capturedBefore: before,
             commitReceipt: null,
           }
         },

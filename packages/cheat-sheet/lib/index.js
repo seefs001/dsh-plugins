@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { attachDshFsHostRuntime } from './dsh-fs.js'
 import { MOUNT_ID, createCheatSheetFsStore, prefsEqual } from './fs-store.js'
+import { createRemoteSkillsFetcher, mergeHubAndRemoteSkills, resolveSessionRemoteContext } from './remote-skills.js'
 import {
   DOMAIN_SPEC,
   InputError,
@@ -277,17 +278,25 @@ export async function apply(ctx) {
     }
   }
 
-  const readSkillDetail = async (skillName, sessionId) => {
+  const remoteSkills = createRemoteSkillsFetcher({ ctx, logger: ctx.logger })
+
+  const readSkillDetail = async (skillName, sessionId, explicitMachineId = '') => {
     if (!isSkillName(skillName)) throw new InputError('name must be a valid skill name')
     const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : undefined
     const live = sid ? ctx.get('agents')?.get?.(sid) : undefined
     const presets = ctx.get('agentPresets')
     const scopedRegistry = live ? presets?.serviceFor?.(live, 'skills') : undefined
     const registry = scopedRegistry ?? ctx.get('skills')
+    const remoteCtx = await resolveSessionRemoteContext(ctx, { sessionId: sid ?? '', machineId: explicitMachineId })
     if (!registry || typeof registry.get !== 'function') {
+      if (remoteCtx.machineId) {
+        const remote = await remoteSkills.readRemoteSkillDetail({ machineId: remoteCtx.machineId, skillName, cwd: remoteCtx.cwd })
+        if (remote) return { found: true, summary: null, ...remote }
+        return { found: false, name: skillName }
+      }
       throw new InputError('skill registry unavailable')
     }
-    let cwd
+    let cwd = remoteCtx.cwd || undefined
     let environment
     const wd = ctx.get('workingDirectory')
     if (live?.session && wd && typeof wd.environment === 'function') {
@@ -306,6 +315,17 @@ export async function apply(ctx) {
         } catch {}
       }
     }
+    if (explicitMachineId && remoteCtx.machineId) {
+      const remote = await remoteSkills.readRemoteSkillDetail({ machineId: remoteCtx.machineId, skillName, cwd: cwd || '' })
+      if (remote) {
+        const { descriptions } = await readDescriptions()
+        return {
+          found: true,
+          summary: Object.hasOwn(descriptions, remote.name) ? descriptions[remote.name] : null,
+          ...remote,
+        }
+      }
+    }
     let lease = null
     if (!live && typeof presets?.acquireScope === 'function') {
       try { lease = await presets.acquireScope() } catch { lease = null }
@@ -322,7 +342,20 @@ export async function apply(ctx) {
     } finally {
       await lease?.[Symbol.asyncDispose]?.()
     }
-    if (!skill) return { found: false, name: skillName }
+    if (!skill) {
+      if (remoteCtx.machineId) {
+        const remote = await remoteSkills.readRemoteSkillDetail({ machineId: remoteCtx.machineId, skillName, cwd: cwd || '' })
+        if (remote) {
+          const { descriptions } = await readDescriptions()
+          return {
+            found: true,
+            summary: Object.hasOwn(descriptions, remote.name) ? descriptions[remote.name] : null,
+            ...remote,
+          }
+        }
+      }
+      return { found: false, name: skillName }
+    }
     const { descriptions } = await readDescriptions()
     return {
       found: true,
@@ -340,6 +373,60 @@ export async function apply(ctx) {
     }
   }
 
+  const listMergedSkills = async ({ sessionId = '', machineId = '', cwd = '', refresh = false } = {}) => {
+    const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : undefined
+    const live = sid ? ctx.get('agents')?.get?.(sid) : undefined
+    const presets = ctx.get('agentPresets')
+    const scopedRegistry = live ? presets?.serviceFor?.(live, 'skills') : undefined
+    const registry = scopedRegistry ?? ctx.get('skills')
+    const remoteCtx = await resolveSessionRemoteContext(ctx, { sessionId: sid ?? '', machineId, cwd })
+    let hubSkills = []
+    if (registry && (typeof registry.list === 'function' || typeof registry.snapshot === 'function')) {
+      let lease = null
+      if (!live && typeof presets?.acquireScope === 'function') {
+        try { lease = await presets.acquireScope() } catch { lease = null }
+      }
+      try {
+        const scope = live ?? lease?.key
+        const queryOpts = {
+          ...(remoteCtx.cwd ? { cwd: remoteCtx.cwd } : {}),
+          ...(scope !== undefined ? { scope } : {}),
+          signal: AbortSignal.timeout(10_000),
+        }
+        const rawHub = typeof registry.list === 'function'
+          ? await registry.list(queryOpts)
+          : await registry.snapshot(queryOpts)
+        const list = Array.isArray(rawHub) ? rawHub : (Array.isArray(rawHub?.skills) ? rawHub.skills : [])
+        hubSkills = list.filter(s => s && typeof s.name === 'string').map(s => ({
+          name: s.name,
+          description: s.description ?? '',
+          whenToUse: s.whenToUse ?? '',
+          path: s.path ?? null,
+          source: s.source ?? 'hub',
+          provider: s.provider ?? 'hub',
+          resourceBase: s.resourceBase ?? null,
+          modelInvocable: s.invocation?.modelInvocable !== false,
+          userInvocable: s.invocation?.userInvocable !== false,
+        }))
+      } catch {} finally {
+        await lease?.[Symbol.asyncDispose]?.()
+      }
+    }
+    const remoteResult = remoteCtx.machineId
+      ? await remoteSkills.listRemoteSkills({ machineId: remoteCtx.machineId, cwd: remoteCtx.cwd, force: refresh })
+      : { skills: [], machineId: null, machineLabel: null, offline: false, cached: false }
+    const skills = mergeHubAndRemoteSkills(hubSkills, remoteResult.skills)
+    return {
+      skills,
+      hubCount: hubSkills.length,
+      remoteCount: remoteResult.skills.length,
+      machineId: remoteResult.machineId,
+      machineLabel: remoteResult.machineLabel,
+      remoteOffline: remoteResult.offline,
+      remoteCached: remoteResult.cached,
+    }
+  }
+
   const pendingUses = []
   let observeTimer = null
   const flushUses = () => {
@@ -354,6 +441,7 @@ export async function apply(ctx) {
   ctx.effect(() => async () => {
     await flushUses().catch(() => {})
     closed = true
+    remoteSkills.dispose()
     fsStore.dispose()
     await tail
     await domain.close()
@@ -492,8 +580,17 @@ export async function apply(ctx) {
     })
     register('/cheat-sheet/skill', 'GET', req => {
       const q = parseQuery(req)
-      return { name: q.get('name') ?? '', sessionId: q.get('sessionId') ?? '' }
-    }, async ({ name: skillName, sessionId }) => readSkillDetail(skillName, sessionId))
+      return { name: q.get('name') ?? '', sessionId: q.get('sessionId') ?? '', machineId: q.get('machineId') ?? '' }
+    }, async ({ name: skillName, sessionId, machineId }) => readSkillDetail(skillName, sessionId, machineId))
+    register('/cheat-sheet/skills', 'GET', req => {
+      const q = parseQuery(req)
+      return {
+        sessionId: q.get('sessionId') ?? '',
+        machineId: q.get('machineId') ?? '',
+        cwd: q.get('cwd') ?? '',
+        refresh: q.get('refresh') === '1' || q.get('refresh') === 'true',
+      }
+    }, async opts => listMergedSkills(opts))
   })
 
   ctx.tools.register({

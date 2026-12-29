@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { parsePlacementFields } from './daemon-proxy.js'
 
 const SERVER_NAME = /^[A-Za-z0-9_-]{1,32}$/
 const ENV_REF = /\$\{([^}]*)\}/g
@@ -34,6 +35,12 @@ export function convertServer(name, raw) {
   if (typeof raw.timeout === 'number' && raw.timeout > 0) entry.toolCallTimeoutMs = Math.round(raw.timeout * 1000)
   if (raw.exposure === 'deferred' || raw.exposure === 'on-demand') entry.toolLoading = 'on-demand'
   else if (raw.exposure === 'eager' || raw.exposure === 'direct') entry.toolLoading = 'eager'
+  const placementInfo = parsePlacementFields(raw)
+  if (placementInfo.explicit) {
+    entry.placement = placementInfo.placement
+    if (placementInfo.machineId) entry.machineId = placementInfo.machineId
+    if (placementInfo.machineTags.length > 0) entry.machineTags = placementInfo.machineTags
+  }
 
   if (raw.command !== undefined && type !== 'http' && type !== 'streamable-http') {
     if (typeof raw.command !== 'string' || !raw.command) throw new Error('command must be a non-empty string')

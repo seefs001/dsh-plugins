@@ -3,12 +3,16 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { convertConfig, convertServer } from './convert.js'
+import { createDaemonMcpProxy, parsePlacementFields } from './daemon-proxy.js'
 
 export const name = 'pi-mcp'
 export const inject = ['mcpManager']
 
 export const STATE_PATH = '/pi-mcp/state'
 export const SET_PATH = '/pi-mcp/set'
+export const DAEMON_CALL_PATH = '/pi-mcp/daemon-call'
+
+export { createDaemonMcpProxy }
 
 const RELOAD_DELAY_MS = 300
 const MAX_BODY_BYTES = 16 * 1024
@@ -156,6 +160,7 @@ export async function apply(ctx, config = {}) {
   const file = piConfigPath()
   let configDisabled = normalizeDisabledList(config?.disabledServers)
   const active = new Map()
+  const daemonProxies = new Map()
   let lastSnapshot = { file, exists: false, error: null, servers: [] }
   let disposed = false
   let timer
@@ -196,12 +201,20 @@ export async function apply(ctx, config = {}) {
       const disabledByConfig = disabledSet.has(serverName)
       const disabledInFile = raw?.enabled === false
       let transport = null
+      let placement = 'hub'
+      let machineId = null
       try {
-        transport = convertServer(serverName, { ...raw, enabled: true })?.transport ?? null
+        const converted = convertServer(serverName, { ...raw, enabled: true })
+        transport = converted?.transport ?? null
+        const pInfo = parsePlacementFields(raw)
+        placement = pInfo.placement
+        machineId = pInfo.machineId
       } catch {}
       return {
         name: serverName,
         transport,
+        placement,
+        ...(machineId ? { machineId } : {}),
         disabledByConfig: configDisabled.includes(serverName),
         disabledByEnv,
         disabledInFile,
@@ -228,7 +241,21 @@ export async function apply(ctx, config = {}) {
       }
       if (disposed) return emptyDiff()
       const { added, removed, updated, failed } = await reconcileServers(active, entries, {
-        register: (server, entry) => ctx.mcpManager.register(server, entry),
+        register: (server, entry) => {
+          if (entry?.placement === 'daemon') {
+            const proxy = createDaemonMcpProxy({ ctx, serverName: server, entry, logger })
+            daemonProxies.set(server, proxy)
+            const managerDispose = typeof ctx.mcpManager?.registerProxy === 'function'
+              ? ctx.mcpManager.registerProxy(server, proxy)
+              : null
+            return async () => {
+              if (daemonProxies.get(server) === proxy) daemonProxies.delete(server)
+              await managerDispose?.()
+              await proxy.dispose()
+            }
+          }
+          return ctx.mcpManager.register(server, entry)
+        },
         logger,
         isDisposed: () => disposed,
       })
@@ -379,6 +406,42 @@ export async function apply(ctx, config = {}) {
         }
       },
     }), 'pi-mcp: set route')
+
+    scope.effect(() => scope.webServer.register({
+      kind: 'exact',
+      path: DAEMON_CALL_PATH,
+      handler: async (req, res, peer) => {
+        if (peer?.principal?.kind !== 'owner') {
+          sendJson(res, peer === undefined ? 401 : 403, { message: 'Unauthorized' })
+          return
+        }
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { message: 'POST only' }, { allow: 'POST' })
+          return
+        }
+        try {
+          const body = await readJsonBody(req)
+          await running
+          const serverName = typeof body.server === 'string' ? body.server.trim() : ''
+          const proxy = serverName ? daemonProxies.get(serverName) : null
+          if (!proxy) {
+            sendJson(res, 404, { ok: false, code: 'not_found', message: `Daemon MCP server "${serverName}" not found` })
+            return
+          }
+          const action = typeof body.action === 'string' ? body.action.trim() : 'call_tool'
+          if (action === 'list_tools') {
+            const listed = await proxy.listTools({ machineId: body.machineId ?? null })
+            sendJson(res, 200, listed)
+            return
+          }
+          const result = await proxy.callTool(body.toolName, body.args ?? {}, { machineId: body.machineId ?? null })
+          sendJson(res, 200, result)
+        } catch (error) {
+          const status = error?.code === 'MACHINE_OFFLINE' || error?.code === 'DAEMON_REGISTRY_UNAVAILABLE' ? 503 : 400
+          sendJson(res, status, { ok: false, code: error?.code ?? 'daemon_mcp_error', message: errorMessage(error) })
+        }
+      },
+    }), 'pi-mcp: daemon call route')
   })
 
   await enqueue()
