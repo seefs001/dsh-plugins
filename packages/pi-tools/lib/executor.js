@@ -163,6 +163,7 @@ export class PiExecutor {
     this.structuredErrors = new WeakMap()
     this.describedCache = new WeakMap()
     this.activeSteps = new WeakMap()
+    this.stepClassifiers = new WeakMap()
     this.nestedWrapped = new WeakMap()
     this.readTracker = new ReadTracker()
     this.pathRules = new PathRuleTracker()
@@ -196,6 +197,7 @@ export class PiExecutor {
     }
     if (typeof ctx?.on === 'function') {
       const disposeAssemble = ctx.on('system-prompt/assemble', async (assembly, context, next) => {
+        if (context?.toolStep) this.captureStepClassifiers(context.toolStep)
         if (this.config.codemode && this.modelRuntime?.enabled && typeof this.modelRuntime.warm === 'function') {
           const shouldWarm = typeof this.modelRuntime.isWarmed === 'function'
             ? !this.modelRuntime.isWarmed()
@@ -300,19 +302,41 @@ export class PiExecutor {
     return stack?.length ? stack.at(-1) : undefined
   }
 
+  captureStepClassifiers(toolStep) {
+    if (!toolStep || this.stepClassifiers.has(toolStep)) return
+    this.stepClassifiers.set(toolStep, [...this.availableClassifiers()])
+  }
+
+  classifiersForStep(toolStep) {
+    if (!toolStep) return this.availableClassifiers()
+    const cached = this.stepClassifiers.get(toolStep)
+    if (cached) return cached
+    const snapshot = [...this.availableClassifiers()]
+    this.stepClassifiers.set(toolStep, snapshot)
+    return snapshot
+  }
+
   declaredVariantFor(tool, toolStep) {
     if (!tool || !toolStep || typeof toolStep.declares !== 'function') return undefined
     if (toolStep.declares(tool)) return tool
     const variants = this.describedCache.get(tool)
-    if (!variants) return undefined
-    for (const candidate of variants.values()) {
-      if (toolStep.declares(candidate)) return candidate
+    if (variants) {
+      for (const candidate of variants.values()) {
+        if (toolStep.declares(candidate)) return candidate
+      }
+    }
+    const captured = this.loadout.capturedDeclared(tool.name, toolStep)
+    if (!captured || !toolStep.declares(captured)) return undefined
+    for (let entry = captured; entry; entry = entry.origin) {
+      if (entry === tool) return entry
+      if (variants?.get(entry.description) === entry) return entry
     }
     return undefined
   }
 
   getAll(scope, toolStep) {
     this.loadout.captureStep(scope, toolStep)
+    if (toolStep) this.captureStepClassifiers(toolStep)
     return this.describe(this.loadout.directDefinitions(scope, toolStep), scope, toolStep)
   }
 
@@ -320,7 +344,7 @@ export class PiExecutor {
     if (!this.config.codemode || visible.length === 0) return visible
     const callable = this.loadout.callable(visible, scope, toolStep)
     const scriptTools = new Map(callable.map(tool => [tool.name, tool]))
-    const classifiers = this.availableClassifiers()
+    const classifiers = this.classifiersForStep(toolStep)
     const prepared = createCodemodeToolDefinition({
       models: classifiers.length > 0,
       classifiers,
@@ -336,10 +360,11 @@ export class PiExecutor {
   }
 
   get(name, scope, toolStep) {
-    const tool = this.loadout.liveDefinition(name, scope, toolStep)
-    if (!tool || !this.loadout.isDirect(tool, scope, toolStep)) return undefined
-    const described = this.describe([tool], scope, toolStep)[0]
     const activeStep = toolStep ?? this.activeStepOf(scope)
+    const capturedStep = activeStep && this.loadout.hasStep(activeStep) ? activeStep : undefined
+    const tool = this.loadout.liveDefinition(name, scope, capturedStep)
+    if (!tool || !this.loadout.isDirect(tool, scope, capturedStep)) return undefined
+    const described = this.describe([tool], scope, capturedStep)[0]
     if (activeStep && typeof activeStep.declares === 'function' && !activeStep.declares(described)) {
       const declared = this.declaredVariantFor(tool, activeStep)
       if (declared) return declared

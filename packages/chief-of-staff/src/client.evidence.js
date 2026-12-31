@@ -211,6 +211,22 @@ window.__ModuleLoader__.load({
         ? h(Tooltip, { label, side: 'top', delayMs: 420, portal: true }, node)
         : node)
 
+      const fetchLiveDiff = async targetTaskId => {
+        if (!targetTaskId) return null
+        const p = new URLSearchParams({ taskId: targetTaskId })
+        const res = await fetchJson(`/task-board/task-diff?${p.toString()}`)
+        const diff = res?.diff ?? {}
+        const text = typeof diff.patch === 'string' ? diff.patch : ''
+        if (diff.available === false || !text.trim()) return null
+        return {
+          text,
+          isDiff: true,
+          truncated: Boolean(diff.truncated),
+          binary: false,
+          meta: [diff.branch, diff.mode].filter(Boolean).join(' · '),
+        }
+      }
+
       function EvidenceLightboxWrapper({ lightbox, onChangeIndex, onClose }) {
         useLocaleRev()
         const rawItems = Array.isArray(lightbox?.items) && lightbox.items.length > 0
@@ -285,7 +301,10 @@ window.__ModuleLoader__.load({
           portaledNav)
       }
 
-      function PatchPreviewPane({ taskId, projectId, patches = [], hasLiveDiff = false, files = [], onOpenBoard }) {
+      function PatchPreviewPane({
+        taskId, projectId, patches = [], hasLiveDiff = false, liveDiff = null,
+        onLiveDiffChange = null, files = [], onOpenBoard,
+      }) {
         useLocaleRev()
         const sources = React.useMemo(() => {
           const list = []
@@ -304,10 +323,14 @@ window.__ModuleLoader__.load({
         }, [patches, hasLiveDiff, taskId, files])
 
         const [selectedId, setSelectedId] = React.useState(() => sources[0]?.id || '')
-        const [loading, setLoading] = React.useState(false)
+        const [loading, setLoading] = React.useState(() => Boolean(sources[0] && !(sources[0].kind === 'live' && liveDiff)))
         const [error, setError] = React.useState('')
-        const [content, setContent] = React.useState(null)
-        const [reloadSeq, setReloadSeq] = React.useState(0)
+        const [content, setContent] = React.useState(() => (sources[0]?.kind === 'live' && liveDiff ? liveDiff : null))
+        const [liveReloadSeq, setLiveReloadSeq] = React.useState(0)
+        const [fileReloadSeq, setFileReloadSeq] = React.useState(0)
+        const liveLoadedSeqRef = React.useRef(0)
+        const onLiveDiffChangeRef = React.useRef(onLiveDiffChange)
+        onLiveDiffChangeRef.current = onLiveDiffChange
 
         React.useEffect(() => {
           if (!sources.some(s => s.id === selectedId)) {
@@ -324,6 +347,13 @@ window.__ModuleLoader__.load({
           if (!active) {
             setContent(null)
             setError('')
+            setLoading(false)
+            return undefined
+          }
+          if (active.kind === 'live' && liveDiff && liveReloadSeq === liveLoadedSeqRef.current) {
+            setLoading(false)
+            setError('')
+            setContent(liveDiff)
             return undefined
           }
           let alive = true
@@ -332,15 +362,17 @@ window.__ModuleLoader__.load({
           setContent(null)
           const run = async () => {
             if (active.kind === 'live') {
-              const p = new URLSearchParams({ taskId })
-              const res = await fetchJson(`/task-board/task-diff?${p.toString()}`)
-              const diff = res?.diff ?? {}
-              return {
-                text: typeof diff.patch === 'string' ? diff.patch : '',
+              const next = await fetchLiveDiff(taskId)
+              if (alive) {
+                liveLoadedSeqRef.current = liveReloadSeq
+                onLiveDiffChangeRef.current?.(next)
+              }
+              return next || {
+                text: '',
                 isDiff: true,
-                truncated: Boolean(diff.truncated),
+                truncated: false,
                 binary: false,
-                meta: [diff.branch, diff.mode].filter(Boolean).join(' · '),
+                meta: '',
               }
             }
             const p = new URLSearchParams({ path: active.ref })
@@ -360,9 +392,14 @@ window.__ModuleLoader__.load({
             err => { if (alive) { setError(err?.message || et('patchError')); setLoading(false) } },
           )
           return () => { alive = false }
-        }, [active, taskId, reloadSeq])
+        }, [active, taskId, liveDiff, liveReloadSeq, fileReloadSeq])
 
         if (!active) return null
+
+        const triggerReload = () => {
+          if (active.kind === 'live') setLiveReloadSeq(n => n + 1)
+          else setFileReloadSeq(n => n + 1)
+        }
 
         const copyRef = () => {
           if (!active.ref || typeof writeClipboard !== 'function') return
@@ -408,7 +445,7 @@ window.__ModuleLoader__.load({
                 variant: 'ghost',
                 disabled: loading,
                 icon: isComp(IconRefreshOutlineRegular) ? h(IconRefreshOutlineRegular, { size: 13 }) : undefined,
-                onClick: () => setReloadSeq(n => n + 1),
+                onClick: triggerReload,
               }, et('refresh')),
               onOpenBoard
                 ? h(Button, {
@@ -423,7 +460,7 @@ window.__ModuleLoader__.load({
               : error
                 ? h('div', { className: 'cos-ev-err', role: 'alert' },
                     h('span', null, error),
-                    h(Button, { size: 'sm', variant: 'outline', onClick: () => setReloadSeq(n => n + 1) }, et('retry')))
+                    h(Button, { size: 'sm', variant: 'outline', onClick: triggerReload }, et('retry')))
                 : content?.binary
                   ? h('div', { className: 'cos-ev-st' }, et('patchBinary'))
                   : !content?.text
@@ -637,23 +674,45 @@ window.__ModuleLoader__.load({
         const [loading, setLoading] = React.useState(true)
         const [error, setError] = React.useState('')
         const [data, setData] = React.useState(null)
+        const [liveDiff, setLiveDiff] = React.useState(null)
         const [tab, setTab] = React.useState(initialTab || '')
         const [brokenImgs, setBrokenImgs] = React.useState(() => new Set())
         const [lightbox, setLightbox] = React.useState(null)
         const [reloadSeq, setReloadSeq] = React.useState(0)
 
         React.useEffect(() => {
-          if (!taskId) return undefined
+          if (!taskId) {
+            setData(null)
+            setLiveDiff(null)
+            setError('')
+            setLoading(false)
+            return undefined
+          }
           let alive = true
           setLoading(true)
           setError('')
+          setLiveDiff(null)
           setBrokenImgs(new Set())
           const p = new URLSearchParams({ taskId })
           if (deskId) p.set('deskId', deskId)
-          void fetchJson(`/chief-of-staff/task-evidence?${p.toString()}`).then(
-            res => {
+          const run = async () => {
+            const res = await fetchJson(`/chief-of-staff/task-evidence?${p.toString()}`)
+            let nextLiveDiff = null
+            if (res?.gallery?.hasLiveDiff) {
+              const resolvedTaskId = res?.task?.id || taskId
+              try {
+                nextLiveDiff = await fetchLiveDiff(resolvedTaskId)
+              } catch {
+                nextLiveDiff = null
+              }
+            }
+            return { res, nextLiveDiff }
+          }
+          void run().then(
+            ({ res, nextLiveDiff }) => {
               if (!alive) return
               setData(res)
+              setLiveDiff(nextLiveDiff)
               setLoading(false)
             },
             err => {
@@ -680,7 +739,7 @@ window.__ModuleLoader__.load({
         )
         const patches = Array.isArray(gallery.patches) ? gallery.patches : []
         const files = Array.isArray(gallery.files) ? gallery.files : []
-        const hasLiveDiff = Boolean(gallery.hasLiveDiff)
+        const hasLiveDiff = Boolean(gallery.hasLiveDiff && liveDiff?.text)
         const artifacts = Array.isArray(gallery.artifacts) ? gallery.artifacts : []
         const prs = Array.isArray(gallery.prs) ? gallery.prs : []
         const urls = React.useMemo(
@@ -708,15 +767,20 @@ window.__ModuleLoader__.load({
         }, [images.length, patches.length, hasLiveDiff, files.length, artifacts.length, prs.length, urls.length, evidences.length, required.length])
 
         React.useEffect(() => {
-          if (tabs.length === 0) return
+          if (loading) return
+          if (tabs.length === 0) {
+            if (tab) setTab('')
+            return
+          }
           if (tab && tabs.some(item => item.id === tab)) return
           if (initialTab && tabs.some(item => item.id === initialTab)) {
             setTab(initialTab)
             return
           }
           setTab(tabs[0].id)
-        }, [tabs, tab, initialTab])
+        }, [loading, tabs, tab, initialTab])
 
+        const hasPatchesTab = tabs.some(item => item.id === 'patches')
         const activeTab = tabs.some(item => item.id === tab) ? tab : (tabs[0]?.id || '')
         const taskInfo = data?.task ?? null
         const headerId = taskInfo?.identifier || initialIdentifier || ''
@@ -929,7 +993,8 @@ window.__ModuleLoader__.load({
                           key: `${ev.id}:att:${idx}`,
                           type: 'button',
                           className: 'cos-ev-att-chip',
-                          onClick: () => setTab('patches'),
+                          disabled: !hasPatchesTab,
+                          onClick: () => { if (hasPatchesTab) setTab('patches') },
                         }, isComp(IconPaperclipOutlineRegular) ? h(IconPaperclipOutlineRegular, { size: 12 }) : null, attLabel)
                       }))
                     : null))))
@@ -1002,6 +1067,8 @@ window.__ModuleLoader__.load({
                                   projectId: taskInfo?.projectId,
                                   patches,
                                   hasLiveDiff,
+                                  liveDiff,
+                                  onLiveDiffChange: setLiveDiff,
                                   files,
                                   onOpenBoard: handleOpenBoard,
                                 })
@@ -1053,6 +1120,7 @@ window.__ModuleLoader__.load({
         if (request.kind === 'gallery') {
           return h(React.Fragment, null,
             h(EvidenceGalleryModal, {
+              key: `${request.deskId || ''}:${request.taskId || ''}`,
               deskId: request.deskId,
               taskId: request.taskId,
               initialTitle: request.title || '',

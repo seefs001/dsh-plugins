@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { parsePrTargetInput } from '../pr-watch.js'
 import { probeRemoteGitFact, resolveDaemonRegistry } from './remote-daemon.js'
@@ -202,14 +203,48 @@ export function hashTitleKey(title) {
   return createHash('sha256').update(normalizeTitleKey(title)).digest('hex').slice(0, 24)
 }
 
-export function dispatchPaths(raw) {
+export function dispatchPaths(raw, { baseCwd = null, fieldName = 'paths' } = {}) {
   if (raw === undefined) return undefined
-  if (!Array.isArray(raw) || raw.length > 32 || raw.some(path =>
-    typeof path !== 'string' || !path.trim() || path.length > 256 || /\p{Cc}/u.test(path)
-    || /^(?:[\\/]|[a-z]:|~)|(?:^|[\\/])\.\.(?:$|[\\/])/i.test(path.trim()))) {
-    throw new CosHttpError('Expected up to 32 project-relative single-line paths of at most 256 characters.', 400, 'invalid_dispatch_paths')
+  const label = cleanOptStr(fieldName, 32) || 'paths'
+  if (!Array.isArray(raw) || raw.length > 32) {
+    throw new CosHttpError(`${label} must be an array of up to 32 project-relative paths.`, 400, 'invalid_dispatch_paths')
   }
-  return [...new Set(raw.map(path => path.trim().replaceAll('\\', '/').replace(/^\.\//, '')))]
+  const resolvedBase = typeof baseCwd === 'string' && baseCwd.trim() ? resolvePath(baseCwd.trim()) : null
+  const out = []
+  for (let idx = 0; idx < raw.length; idx += 1) {
+    const rawPath = raw[idx]
+    if (typeof rawPath !== 'string' || !rawPath.trim() || rawPath.length > 256 || /\p{Cc}/u.test(rawPath)) {
+      throw new CosHttpError(`${label}[${idx}] must be a non-empty single-line path of at most 256 characters.`, 400, 'invalid_dispatch_paths')
+    }
+    let entry = rawPath.trim()
+    if (resolvedBase && isAbsolute(entry)) {
+      const rel = relative(resolvedBase, resolvePath(entry))
+      if (rel === '') {
+        entry = '.'
+      } else if (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../') && !rel.startsWith('..\\')) {
+        entry = rel
+      } else {
+        throw new CosHttpError(
+          `${label}[${idx}] ("${cleanOptStr(entry, 120)}") is outside the project directory; use project-relative paths (e.g. "packages/foo") and put cross-repo or absolute paths in brief.`,
+          400,
+          'invalid_dispatch_paths',
+        )
+      }
+    }
+    if (/^(?:[\\/]|[a-z]:|~)|(?:^|[\\/])\.\.(?:$|[\\/])/i.test(entry)) {
+      throw new CosHttpError(
+        `${label}[${idx}] ("${cleanOptStr(entry, 120)}") must be a project-relative path (no leading "/", "~", or ".."); put cross-repo or absolute paths in brief.`,
+        400,
+        'invalid_dispatch_paths',
+      )
+    }
+    const norm = entry.replaceAll('\\', '/').replace(/^\.\//, '') || '.'
+    if (norm.length > 256) {
+      throw new CosHttpError(`${label}[${idx}] exceeds 256 characters.`, 400, 'invalid_dispatch_paths')
+    }
+    out.push(norm)
+  }
+  return [...new Set(out)]
 }
 
 export function isSessionNotFoundError(err) {
@@ -733,7 +768,7 @@ export function parseCosActionDetails(raw) {
       }
       const grantTier = parsedGrant.grantTier
       const allowedBranch = cleanOptStr(item.allowedBranch, 128)
-      const grantReason = cleanOptStr(item.grantReason, 160)
+      const grantReason = cleanOptStr(item.grantReason, 320)
       const autoDonePolicy = item.autoDonePolicy !== undefined && item.autoDonePolicy !== null && item.autoDonePolicy !== ''
         ? cleanOptStr(item.autoDonePolicy, 32)
         : ''

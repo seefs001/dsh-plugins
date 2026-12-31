@@ -551,7 +551,14 @@ window.__ModuleLoader__.load({
               h('span', { className: 'dbs-confirm-inline-label', title: directory }, `${directory} · ${fromBranch} → ${confirmTarget.target}`),
               status, actions)
             : null
-          return h('span', { ref: rootRef, className: 'dbs-root', 'data-branch-switcher': '', 'data-compact': compact ? 'true' : undefined },
+          const worktreeMenuRow = h('div', { className: 'dbs-wt-menu' },
+            renderBtn({
+              variant: 'ghost', size: 'sm', className: 'dbs-wt-menu-btn', icon: h(PlusIcon),
+              'aria-label': creating ? t('worktreeBusy') : t('worktree'),
+              disabled: pending || worktreeBlocked, 'aria-busy': creating,
+              onClick: () => { close(); void worktree() },
+            }, creating ? t('worktreeBusy') : t('worktree')))
+          return h('span', { ref: rootRef, className: 'dbs-root', 'data-branch-switcher': '', 'data-hero-primary': '', 'data-compact': compact ? 'true' : undefined },
             h(Tip, { label: readonly ? t('readonly') : `${t('switch')}: ${label}`, side: 'top', disabled: open },
               renderBtn({
                 ref: button, variant: 'ghost', size: 'sm', className: 'dbs-chip', disabled: pending || readonly,
@@ -585,7 +592,7 @@ window.__ModuleLoader__.load({
                   emptyMessage: loading ? t('loading') : (listed && !rows.length ? t('empty') : undefined),
                 },
                 onClose: close,
-              }, pullNoticeNode, branchRows, menuExtra)
+              }, worktreeMenuRow, pullNoticeNode, branchRows, menuExtra)
               : null)
         }
         function BranchToolRow({ phase, block, inspect, useDisclosure }) {
@@ -795,13 +802,13 @@ window.__ModuleLoader__.load({
 .dbs-confirm-warn{margin:0;padding:8px 10px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-card-fill,var(--dsw-alias-markdown-code-block));color:var(--dsw-alias-state-warn-label,var(--dsw-alias-state-warn-primary));font-size:12px;line-height:18px;overflow-wrap:anywhere}
 .dbs-confirm-inline{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
 .dbs-confirm-inline-label{max-width:200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:12px;color:var(--dsw-alias-label-primary)}
-.dbs-root[data-compact="true"]{gap:1px}
-.dbs-root[data-compact="true"] .dbs-chip.dbs-chip{max-width:82px;padding:0 5px;gap:3px;font-size:12px}
-.dbs-root[data-compact="true"] .dbs-toggle.dbs-toggle{width:28px;min-width:28px;height:28px;padding:0;gap:0;justify-content:center;font-size:0;line-height:0}
-.dbs-root[data-compact="true"] .dbs-toggle.dbs-toggle svg{width:14px;height:14px}
-@container (max-width:540px){.dbs-root{gap:1px}.dbs-chip.dbs-chip{max-width:82px;padding:0 5px;gap:3px;font-size:12px}.dbs-toggle.dbs-toggle{padding:0 5px;gap:3px;font-size:12px}}
-@container (max-width:480px){.dbs-chip.dbs-chip{max-width:78px}.dbs-toggle.dbs-toggle{width:28px;min-width:28px;height:28px;padding:0;gap:0;justify-content:center;font-size:0;line-height:0}.dbs-toggle.dbs-toggle svg{width:14px;height:14px}}
-@media(max-width:600px){.dbs-root{gap:1px}.dbs-chip.dbs-chip{max-width:78px;padding:0 5px;gap:3px;font-size:12px}.dbs-toggle.dbs-toggle{width:28px;min-width:28px;height:28px;padding:0;gap:0;justify-content:center;font-size:0;line-height:0}.dbs-toggle.dbs-toggle svg{width:14px;height:14px}}
+.dbs-wt-menu{display:none;padding:0 0 6px;margin-bottom:4px;border-bottom:.5px solid var(--dsw-alias-border-l2)}
+.dbs-wt-menu-btn.dbs-wt-menu-btn{width:100%;justify-content:flex-start;gap:6px;height:34px;padding:0 8px;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:500}
+.dbs-root[data-compact="true"]{gap:2px}
+.dbs-root[data-compact="true"] .dbs-chip.dbs-chip{max-width:clamp(128px,44vw,180px);padding:0 8px;gap:5px;font-size:12.5px}
+.dbs-root[data-compact="true"] .dbs-toggle.dbs-toggle{display:none}
+@container (max-width:540px){.dbs-root{gap:2px}.dbs-chip.dbs-chip{max-width:clamp(128px,44vw,180px);padding:0 8px;gap:5px;font-size:12.5px}.dbs-toggle.dbs-toggle{display:none}}
+@media(max-width:639px){.dbs-root{gap:2px}.dbs-chip.dbs-chip{max-width:clamp(128px,44vw,180px);height:32px;padding:0 10px;gap:5px;border:.5px solid var(--dsw-alias-border-l2);border-radius:999px;background:var(--dsw-alias-bg-layer-2,transparent);font-size:12.5px}.dbs-toggle.dbs-toggle{display:none}.dbs-wt-menu{display:block}}
 .dbs-tv-inspect{display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;width:26px;height:26px;margin:4px 0 0 4px;padding:0;border:.5px solid var(--dsw-alias-border-l3);border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;opacity:0;transition:opacity 120ms ease}
 [data-inspect-scope]:focus-within .dbs-tv-inspect,.dbs-tv-inspect:focus-visible{opacity:1}
 @media(hover:hover){[data-inspect-scope]:hover .dbs-tv-inspect{opacity:1}.dbs-tv-inspect:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}}

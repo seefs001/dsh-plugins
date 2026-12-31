@@ -1103,7 +1103,7 @@ window.__ModuleLoader__.load({
         window.addEventListener(OPEN_EVENT, onOpen)
         return () => window.removeEventListener(OPEN_EVENT, onOpen)
       }, [props.sessionId, props.inputActions])
-      return h(React.Fragment, null,
+      return h('span', { className: 'ps-aux-wrap', 'data-composer-auxiliary': '' },
         h(Tip, { label: props.t('title'), side: 'top', disabled: Boolean(span) },
           renderBtn({
             ref: anchor,
@@ -1218,8 +1218,9 @@ window.__ModuleLoader__.load({
       .ps-name-input{width:100%}
       .ps-editor small{color:var(--dsw-alias-label-tertiary);font-size:11px;font-variant-numeric:tabular-nums}
       @media(hover:hover){.ps-row:hover{background:var(--dsw-alias-interactive-bg-hover)}.ps-danger.ps-danger:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover-danger);color:var(--dsw-alias-state-error-primary)}.ps-danger-fill.ps-danger-fill:hover:not(:disabled){background:var(--dsw-alias-state-error-primary);opacity:.9}}
-      @media(max-width:768px){.ps-trigger.ps-trigger{width:28px;padding:0}.ps-trigger-label{display:none}}
-      @container (max-width:460px){.ps-trigger.ps-trigger{width:28px;padding:0}.ps-trigger-label{display:none}}
+      .ps-aux-wrap{display:inline-flex;align-items:center}
+      @media(max-width:768px){.ps-trigger.ps-trigger{width:auto;padding:0 8px}}
+      @container (max-width:460px){.ps-trigger.ps-trigger{width:auto;padding:0 8px}}
       @media(max-width:600px){.ps-keys,.ps-foot-sep{display:none}.ps-row{min-height:40px}.ps-footer{align-items:flex-start}.ps-foot-tools{margin-left:auto;justify-content:flex-end}}
       @media(hover:none),(pointer:coarse){.ps-keys,.ps-foot-sep{display:none}}
       @media(pointer:coarse){.ps-row{min-height:42px}.ps-more.ps-more{width:36px;height:36px}.ps-trigger.ps-trigger{width:auto;min-width:32px;min-height:32px}.ps-actions button,.ps-deleted button{min-height:36px;height:auto}.ps-editor textarea,.ps-search-input,.ps-search-input input,.ps-name-input,.ps-name-input input{font-size:16px}}

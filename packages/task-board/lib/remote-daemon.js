@@ -354,26 +354,41 @@ export function selectDaemonMachine(registry, target) {
   }
 }
 
+export function isSafeGitRef(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) return false
+  if (value.startsWith('-') || value.startsWith('/')) return false
+  if (value.includes('../') || value.includes('\\')) return false
+  if (/[\s;|&$`]/u.test(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  return true
+}
+
 async function maybeSignReadPolicy(registry, { machineId, workspaceRoot, sessionId = 'task-board-preview' }) {
   const signer = typeof registry?.signPolicyEnvelope === 'function'
     ? registry.signPolicyEnvelope.bind(registry)
     : (typeof registry?.issuePolicyEnvelope === 'function' ? registry.issuePolicyEnvelope.bind(registry) : null)
   if (!signer) return undefined
-  try {
-    return await signer({
-      machineId,
-      sessionId,
-      grantTier: 'read_only',
-      workspaceRoot: workspaceRoot || '/',
-      writePaths: [],
-      allowNetwork: false,
-      nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
-      ttlMs: DEFAULT_POLICY_TTL_MS,
-      expiresAtMs: Date.now() + DEFAULT_POLICY_TTL_MS,
-    })
-  } catch {
-    return undefined
+  const cleanRoot = cleanStr(workspaceRoot, 1024)
+  if (!cleanRoot || cleanRoot === '/') {
+    const err = new Error('Concrete workspaceRoot is required to sign task-board read policy')
+    err.code = 'MISSING_WORKSPACE_ROOT'
+    err.status = 400
+    throw err
   }
+  return signer({
+    machineId,
+    sessionId,
+    grantTier: 'read_only',
+    workspaceRoot: cleanRoot,
+    writePaths: [],
+    allowNetwork: false,
+    nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+    ttlMs: DEFAULT_POLICY_TTL_MS,
+    expiresAtMs: Date.now() + DEFAULT_POLICY_TTL_MS,
+  })
 }
 
 export function unwrapRpcPayload(response) {
@@ -398,9 +413,9 @@ export async function callDaemonRpc(registry, machineId, domain, method, params 
     throw err
   }
   const signal = opts.signal
+  const policyEnvelope = opts.policyEnvelope
+    ?? await maybeSignReadPolicy(registry, { machineId, workspaceRoot: opts.workspaceRoot || params.repoPath || params.cwd || '' })
   if (typeof registry.dispatchRpc === 'function') {
-    const policyEnvelope = opts.policyEnvelope
-      ?? await maybeSignReadPolicy(registry, { machineId, workspaceRoot: opts.workspaceRoot || params.repoPath || params.path || '/' })
     const res = await registry.dispatchRpc(machineId, {
       requestId: `tb_${randomUUID()}`,
       domain,
@@ -411,27 +426,59 @@ export async function callDaemonRpc(registry, machineId, domain, method, params 
     return unwrapRpcPayload(res)
   }
   if (typeof registry.rpc === 'function') {
-    return unwrapRpcPayload(await registry.rpc(machineId, method, params, { signal }))
+    return unwrapRpcPayload(await registry.rpc(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   if (typeof registry.call === 'function') {
-    return unwrapRpcPayload(await registry.call(machineId, method, params, { signal }))
+    return unwrapRpcPayload(await registry.call(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   if (typeof registry.invoke === 'function') {
-    return unwrapRpcPayload(await registry.invoke(machineId, method, params, { signal }))
+    return unwrapRpcPayload(await registry.invoke(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   const dot = method.indexOf('.')
   const ns = dot > 0 ? method.slice(0, dot) : domain
   const fnName = dot > 0 ? method.slice(dot + 1) : method
   const domainObj = registry[ns]
   if (domainObj && typeof domainObj[fnName] === 'function') {
-    return unwrapRpcPayload(await domainObj[fnName](machineId, params, { signal }))
+    return unwrapRpcPayload(await domainObj[fnName](machineId, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   const err = new Error(`Daemon registry does not support RPC method "${method}"`)
   err.code = 'UNSUPPORTED_CAPABILITY'
   throw err
 }
 
-function normalizeRemotePosixPath(rawPath, rawCwd) {
+function normalizeRemoteWorkspaceRoot(rawCwd) {
+  const cwd = cleanStr(rawCwd, 1024)
+  if (!cwd || cwd.includes('\0')) {
+    const err = new Error('Workspace directory (cwd) is required for remote file preview')
+    err.code = 'invalid_path'
+    err.status = 400
+    throw err
+  }
+  const unified = cwd.replaceAll('\\', '/')
+  if (!unified.startsWith('/')) {
+    const err = new Error('Workspace directory (cwd) must be an absolute path')
+    err.code = 'invalid_path'
+    err.status = 400
+    throw err
+  }
+  const normRoot = posix.normalize(unified)
+  if (
+    !normRoot
+    || normRoot === '/'
+    || normRoot === '/dev'
+    || normRoot.startsWith('/dev/')
+    || normRoot === '/proc'
+    || normRoot.startsWith('/proc/')
+  ) {
+    const err = new Error('Workspace directory (cwd) is not previewable')
+    err.code = 'forbidden_path'
+    err.status = 403
+    throw err
+  }
+  return normRoot
+}
+
+function normalizeRemotePosixPath(rawPath, workspaceRoot) {
   const trimmed = cleanStr(rawPath, 1024)
   if (!trimmed || trimmed.includes('\0')) {
     const err = new Error('Valid file path is required')
@@ -440,26 +487,16 @@ function normalizeRemotePosixPath(rawPath, rawCwd) {
     throw err
   }
   const unified = trimmed.replaceAll('\\', '/')
-  if (unified.startsWith('/')) {
-    const normalized = posix.normalize(unified)
-    if (normalized === '/dev' || normalized.startsWith('/dev/') || normalized === '/proc' || normalized.startsWith('/proc/')) {
-      const err = new Error('Path is not previewable')
-      err.code = 'forbidden_path'
-      err.status = 403
-      throw err
-    }
-    return normalized
-  }
-  const cwd = cleanStr(rawCwd, 1024).replaceAll('\\', '/')
-  if (!cwd) {
-    const err = new Error('Workspace directory (cwd) is required for relative file paths')
-    err.code = 'invalid_path'
-    err.status = 400
+  const candidate = unified.startsWith('/')
+    ? posix.normalize(unified)
+    : posix.normalize(posix.join(workspaceRoot, unified))
+  if (candidate === '/dev' || candidate.startsWith('/dev/') || candidate === '/proc' || candidate.startsWith('/proc/')) {
+    const err = new Error('Path is not previewable')
+    err.code = 'forbidden_path'
+    err.status = 403
     throw err
   }
-  const normRoot = posix.normalize(cwd.startsWith('/') ? cwd : `/${cwd}`)
-  const candidate = posix.normalize(posix.join(normRoot, unified))
-  const rel = posix.relative(normRoot, candidate)
+  const rel = posix.relative(workspaceRoot, candidate)
   if (rel === '..' || rel.startsWith('../') || posix.isAbsolute(rel)) {
     const err = new Error('File path escapes workspace directory')
     err.code = 'forbidden_path'
@@ -515,13 +552,14 @@ export async function readRemoteFilePreview(registry, {
     err.status = 503
     throw err
   }
-  const targetPath = normalizeRemotePosixPath(filePath, cwd)
+  const workspaceRoot = normalizeRemoteWorkspaceRoot(cwd)
+  const targetPath = normalizeRemotePosixPath(filePath, workspaceRoot)
   const fileName = basename(targetPath)
   const ext = extname(targetPath).toLowerCase()
   const imageMediaType = imageMimeByExt[ext] ?? null
   let statInfo = null
   try {
-    statInfo = await callDaemonRpc(registry, machineId, 'fs', 'fs.stat', { path: targetPath }, { workspaceRoot: cwd || dirname(targetPath) })
+    statInfo = await callDaemonRpc(registry, machineId, 'fs', 'fs.stat', { path: targetPath }, { workspaceRoot })
   } catch (err) {
     if (err?.code === 'NOT_FOUND' || err?.code === 'ENOENT') {
       const notFound = new Error('File not found')
@@ -578,7 +616,7 @@ export async function readRemoteFilePreview(registry, {
   }
   let readRes
   try {
-    readRes = await callDaemonFsRead(registry, machineId, targetPath, cwd || dirname(targetPath))
+    readRes = await callDaemonFsRead(registry, machineId, targetPath, workspaceRoot)
   } catch (error) {
     if (error?.code === 'NOT_FOUND' || error?.code === 'ENOENT') {
       const notFound = new Error('File not found')
@@ -680,12 +718,19 @@ export async function collectRemoteTaskDiff(registry, {
   if (!cwd) {
     return { ...basePayload, available: false, isGitRepo: false, reason: 'no_workspace' }
   }
+  const cleanBase = typeof base === 'string' ? base.trim() : ''
+  if (cleanBase && !isSafeGitRef(cleanBase)) {
+    const err = new Error('Invalid base ref')
+    err.code = 'invalid_ref'
+    err.status = 400
+    throw err
+  }
   try {
     const [factRaw, diffRaw] = await Promise.all([
       callDaemonRpc(registry, machineId, 'git', 'git.probeFact', { repoPath: cwd, priority: 'high' }, { workspaceRoot: cwd }).catch(() => null),
       callDaemonRpc(registry, machineId, 'git', 'git.diff', {
         repoPath: cwd,
-        ...(base ? { baseRef: base } : {}),
+        ...(cleanBase ? { baseRef: cleanBase } : {}),
         priority: 'high',
       }, { workspaceRoot: cwd }),
     ])

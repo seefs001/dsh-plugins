@@ -706,7 +706,7 @@ export const TASK_RAW_IMAGE_URL_RE = /\/task-board\/file-raw\?[^\s)"'<>]+/g
 export const PATCH_EXT_RE = /\.(?:patch|diff)$/i
 
 export function isAbsoluteResourcePath(path) {
-  return typeof path === 'string' && (path.startsWith('/') || path.startsWith('\\\\') || /^[A-Za-z]:[\\/]/.test(path))
+  return typeof path === 'string' && (path.startsWith('/') || path.startsWith('\\\\') || /^[A-Za-z]:[\\/]/.test(path) || /^dshfs:\/\/(?:fs|ro|run)(?:\/|$)/u.test(path))
 }
 
 export function resolveResourceAbsPath(ref, cwd, homeDir = '') {

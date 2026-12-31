@@ -181,7 +181,7 @@ window.__ModuleLoader__.load({
           if (!sr || typeof sr.openResource !== 'function' || typeof target !== 'string') return false
           const clean = target.trim()
           if (!clean) return false
-          const isAbs = clean.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(clean)
+          const isAbs = clean.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(clean) || /^dshfs:\/\/(?:fs|ro|run)(?:\/|$)/u.test(clean) || clean.startsWith('~/')
           let rel = clean
           while (rel.startsWith('./')) rel = rel.slice(2)
           const resolved = isAbs

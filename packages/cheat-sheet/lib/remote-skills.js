@@ -144,27 +144,34 @@ function unwrapRpc(response) {
   return inner
 }
 
-async function callDaemonRpc(registry, machineId, domain, method, params = {}, signal) {
+async function signSkillsReadPolicy(registry, machineId, params = {}, opts = {}) {
+  if (opts.policyEnvelope) return opts.policyEnvelope
+  const signer = typeof registry.signPolicyEnvelope === 'function'
+    ? registry.signPolicyEnvelope.bind(registry)
+    : (typeof registry.issuePolicyEnvelope === 'function' ? registry.issuePolicyEnvelope.bind(registry) : null)
+  if (!signer) return undefined
+  const workspaceRoot = cleanStr(opts.workspaceRoot ?? params.cwd ?? params.path, 512)
+  if (!workspaceRoot || workspaceRoot === '/') {
+    const err = new Error('Concrete workspaceRoot is required for daemon skills RPC')
+    err.code = 'MISSING_WORKSPACE_ROOT'
+    throw err
+  }
+  return signer({
+    machineId,
+    sessionId: 'cheatsheet',
+    grantTier: 'read_only',
+    workspaceRoot,
+    writePaths: [],
+    allowNetwork: false,
+    nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+    ttlMs: 120_000,
+    expiresAtMs: Date.now() + 120_000,
+  })
+}
+
+async function callDaemonRpc(registry, machineId, domain, method, params = {}, signal, opts = {}) {
+  const policyEnvelope = await signSkillsReadPolicy(registry, machineId, params, opts)
   if (typeof registry.dispatchRpc === 'function') {
-    let policyEnvelope
-    const signer = typeof registry.signPolicyEnvelope === 'function'
-      ? registry.signPolicyEnvelope.bind(registry)
-      : (typeof registry.issuePolicyEnvelope === 'function' ? registry.issuePolicyEnvelope.bind(registry) : null)
-    if (signer) {
-      try {
-        policyEnvelope = await signer({
-          machineId,
-          sessionId: 'cheatsheet',
-          grantTier: 'read_only',
-          workspaceRoot: params.cwd || params.path || '/',
-          writePaths: [],
-          allowNetwork: false,
-          nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
-          ttlMs: 120_000,
-          expiresAtMs: Date.now() + 120_000,
-        })
-      } catch {}
-    }
     const res = await registry.dispatchRpc(machineId, {
       requestId: `cs_${randomUUID()}`,
       domain,
@@ -175,19 +182,19 @@ async function callDaemonRpc(registry, machineId, domain, method, params = {}, s
     return unwrapRpc(res)
   }
   if (typeof registry.rpc === 'function') {
-    return unwrapRpc(await registry.rpc(machineId, method, params, { signal }))
+    return unwrapRpc(await registry.rpc(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   if (typeof registry.call === 'function') {
-    return unwrapRpc(await registry.call(machineId, method, params, { signal }))
+    return unwrapRpc(await registry.call(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   if (typeof registry.invoke === 'function') {
-    return unwrapRpc(await registry.invoke(machineId, method, params, { signal }))
+    return unwrapRpc(await registry.invoke(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   const dot = method.indexOf('.')
   const ns = dot > 0 ? method.slice(0, dot) : domain
   const fnName = dot > 0 ? method.slice(dot + 1) : method
   if (registry[ns] && typeof registry[ns][fnName] === 'function') {
-    return unwrapRpc(await registry[ns][fnName](machineId, params, { signal }))
+    return unwrapRpc(await registry[ns][fnName](machineId, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   const err = new Error(`Daemon registry does not support "${method}"`)
   err.code = 'UNSUPPORTED_CAPABILITY'
@@ -463,9 +470,10 @@ export function createRemoteSkillsFetcher({ ctx, logger = null, ttlMs = DEFAULT_
         return { skills: hit.skills, machineId: cleanMachineId, machineLabel, offline: false, cached: true }
       }
     }
+    const workspaceRoot = cleanStr(cwd, 512) || cleanStr(machine?.defaultCwd ?? machine?.workspaceRoot ?? machine?.homeDir, 512)
     let skills = []
     try {
-      const res = await callDaemonRpc(reg, cleanMachineId, 'skills', 'skills.list', cwd ? { cwd } : {}, signal)
+      const res = await callDaemonRpc(reg, cleanMachineId, 'skills', 'skills.list', cwd ? { cwd } : {}, signal, { workspaceRoot })
       const rows = Array.isArray(res) ? res : (Array.isArray(res?.skills) ? res.skills : [])
       skills = rows.map(item => normalizeRemoteSkill(item, { machineId: cleanMachineId, machineLabel })).filter(Boolean)
     } catch (err) {
@@ -497,11 +505,12 @@ export function createRemoteSkillsFetcher({ ctx, logger = null, ttlMs = DEFAULT_
     const machine = lookupMachine(reg, cleanMachineId)
     const machineLabel = cleanStr(machine?.label ?? machine?.name, 128) || cleanMachineId
     if (machine && !isMachineOnline(machine)) return null
+    const workspaceRoot = cleanStr(cwd, 512) || cleanStr(machine?.defaultCwd ?? machine?.workspaceRoot ?? machine?.homeDir, 512)
     try {
       const res = await callDaemonRpc(reg, cleanMachineId, 'skills', 'skills.get', {
         name: cleanName,
         ...(cwd ? { cwd } : {}),
-      }, signal)
+      }, signal, { workspaceRoot })
       if (res && typeof res === 'object' && res.found !== false) {
         return normalizeRemoteSkill(res, { machineId: cleanMachineId, machineLabel })
       }

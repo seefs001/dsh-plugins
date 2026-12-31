@@ -9,6 +9,19 @@ export const DEFAULT_SANDBOX_TAGS = ['sandbox', 'linux', 'ephemeral']
 const DEFAULT_SWEEP_INTERVAL_MS = 30_000
 const MAX_ARCHIVED_HISTORY = 64
 const WELL_KNOWN_PROVIDER_IDS = ['default', 'docker', 'agent37', 'compute', 'e2b', 'modal', 'daytona', 'fly']
+const SAFE_MACHINE_ID_RE = /^mch_[a-z0-9][a-z0-9_-]{3,63}$/
+
+export function isSafeGitRef(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) return false
+  if (value.startsWith('-') || value.startsWith('/')) return false
+  if (value.includes('../') || value.includes('\\')) return false
+  if (/[\s;|&$`]/u.test(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  return true
+}
 
 function getOptionalService(ctx, key) {
   if (!ctx || typeof ctx !== 'object') return null
@@ -140,8 +153,29 @@ function normalizeTags(input) {
 
 function normalizeMachineId(raw) {
   const cleaned = cleanString(raw, 128)
-  if (cleaned && /^mch_[A-Za-z0-9._-]+$/u.test(cleaned)) return cleaned
+  if (cleaned && SAFE_MACHINE_ID_RE.test(cleaned)) return cleaned
   return `mch_${randomBytes(12).toString('hex')}`
+}
+
+async function signPatchExportPolicy(registry, machineId, workspaceRoot) {
+  if (!workspaceRoot || workspaceRoot === '/') {
+    throw new Error('Concrete repoPath is required to sign patch export policy envelope.')
+  }
+  const signer = typeof registry?.signPolicyEnvelope === 'function'
+    ? registry.signPolicyEnvelope.bind(registry)
+    : (typeof registry?.issuePolicyEnvelope === 'function' ? registry.issuePolicyEnvelope.bind(registry) : null)
+  if (!signer) return undefined
+  return signer({
+    machineId,
+    sessionId: 'compute-sandbox',
+    grantTier: 'read_only',
+    workspaceRoot,
+    writePaths: [],
+    allowNetwork: false,
+    nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+    ttlMs: 60_000,
+    expiresAtMs: Date.now() + 60_000,
+  })
 }
 
 function normalizeHubUrl(raw) {
@@ -531,10 +565,21 @@ export function createSandboxBridge(ctx, options = {}) {
   async function exportPatchArchive(idOrMachineId, archiveOpts = {}, signal) {
     const record = lookupRecord(idOrMachineId)
     const machineId = record?.machineId ?? cleanString(idOrMachineId, 128)
-    if (!machineId) throw new Error('Sandbox or machine identifier is required for patch archive export.')
+    if (!machineId || !SAFE_MACHINE_ID_RE.test(machineId)) {
+      throw new Error('Valid machineId is required for patch archive export.')
+    }
     const registry = currentDaemonRegistry()
     const repoPath = cleanString(archiveOpts.repoPath ?? record?.repoPath ?? '/workspace', 512) || '/workspace'
-    const baseRef = cleanString(archiveOpts.baseRef ?? '', 128) || undefined
+    if (repoPath === '/') {
+      throw new Error('Concrete repoPath is required for patch archive export.')
+    }
+    const rawBaseRef = archiveOpts.baseRef === undefined || archiveOpts.baseRef === null
+      ? ''
+      : (typeof archiveOpts.baseRef === 'string' ? archiveOpts.baseRef.trim() : null)
+    if (rawBaseRef === null || (rawBaseRef && !isSafeGitRef(rawBaseRef))) {
+      throw new Error('Invalid baseRef for patch archive export.')
+    }
+    const baseRef = rawBaseRef || undefined
     const params = {
       repoPath,
       ...(baseRef ? { baseRef } : {}),
@@ -542,18 +587,30 @@ export function createSandboxBridge(ctx, options = {}) {
     }
     let response = null
     if (typeof registry?.dispatchRpc === 'function') {
+      const policyEnvelope = await signPatchExportPolicy(registry, machineId, repoPath)
       response = await registry.dispatchRpc(
         machineId,
         {
-          id: `patch_${randomUUID()}`,
+          requestId: `patch_${randomUUID()}`,
           domain: 'git',
           method: 'git.patchExport',
           params,
+          ...(policyEnvelope ? { policyEnvelope } : {}),
         },
         signal,
       )
+    } else if (typeof registry?.invoke === 'function') {
+      const policyEnvelope = await signPatchExportPolicy(registry, machineId, repoPath)
+      response = await registry.invoke(machineId, 'git.patchExport', params, {
+        signal,
+        ...(policyEnvelope ? { policyEnvelope } : {}),
+      })
     } else if (typeof registry?.rpc === 'function') {
-      response = await registry.rpc(machineId, 'git.patchExport', params, { signal })
+      const policyEnvelope = await signPatchExportPolicy(registry, machineId, repoPath)
+      response = await registry.rpc(machineId, 'git.patchExport', params, {
+        signal,
+        ...(policyEnvelope ? { policyEnvelope } : {}),
+      })
     } else {
       const provider = currentProvider(record?.providerId)
       if (typeof provider?.exportPatch === 'function' && record?.providerRef) {
@@ -566,6 +623,9 @@ export function createSandboxBridge(ctx, options = {}) {
     let patchArtifactUri = extracted.patchArtifactUri
     const dshFs = getOptionalService(ctx, 'dshFs')
     if (!patchArtifactUri && extracted.patch && archiveOpts.persistToDshFs !== false && typeof dshFs?.commitWrite === 'function') {
+      if (!SAFE_MACHINE_ID_RE.test(machineId)) {
+        throw new Error('Invalid machineId for patch archive URI.')
+      }
       const candidateUri = `dshfs://fs/compute/archives/${machineId}-e${destroyEpoch}.patch`
       try {
         await dshFs.commitWrite(candidateUri, extracted.patch)
@@ -596,15 +656,20 @@ export function createSandboxBridge(ctx, options = {}) {
       const key = cleanString(idOrMachineId, 200)
       if (!key) throw new Error('Sandbox identifier is required.')
       const registry = currentDaemonRegistry()
+      const machine = typeof registry?.getMachine === 'function' ? registry.getMachine(key) : null
+      if (machine && machine.lifecycle !== 'ephemeral') {
+        throw new Error(`Refusing to destroy non-ephemeral machine "${key}".`)
+      }
+      const isEphemeralMachine = Boolean(machine && machine.lifecycle === 'ephemeral')
       const provider = currentProvider(destroyOpts.providerId)
       const fenceEpoch = nextDestroyEpoch(key)
       let archive = null
-      if (destroyOpts.skipArchive !== true && registry) {
+      if (destroyOpts.skipArchive !== true && registry && isEphemeralMachine) {
         try {
           archive = await exportPatchArchive(key, destroyOpts, signal)
         } catch {}
       }
-      if (typeof registry?.revokeMachine === 'function') {
+      if (isEphemeralMachine && typeof registry?.revokeMachine === 'function') {
         await registry.revokeMachine(key, destroyOpts.reason ?? 'manual_destroy').catch(() => {})
       }
       if (provider && destroyOpts.providerRef) {
@@ -615,6 +680,7 @@ export function createSandboxBridge(ctx, options = {}) {
         machineId: key,
         destroyEpoch: fenceEpoch,
         state: 'archived',
+        revoked: isEphemeralMachine,
         archivedAtMs: Date.now(),
         ...(archive ? { archive } : {}),
       }

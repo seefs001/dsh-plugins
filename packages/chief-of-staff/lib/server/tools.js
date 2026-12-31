@@ -287,8 +287,8 @@ export function registerCosTools(cosRt) {
           project: { type: 'string', description: 'Project id, key, or name (defaults to desk defaultProjectId).' },
           priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low', 'none'] },
           brief: { type: 'string', description: 'Concise kickoff prompt with context pointers (wiki paths, files, goal, ruled-out items).' },
-          readPaths: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 256 }, description: 'Planned input paths, relative to the project. Does not grant access.' },
-          writePaths: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 256 }, description: 'Planned edit paths, relative to the project. Does not grant access; use [] for read-only work.' },
+          readPaths: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 256 }, description: 'Planned input paths relative to the project (e.g. ["packages/chief-of-staff"]). In-project absolute paths are normalized; put cross-repo or external paths in brief. Does not grant access.' },
+          writePaths: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 256 }, description: 'Planned edit paths relative to the project (e.g. ["src/app.js"]). Use [] for read-only work; put external paths in brief. Does not grant access.' },
           skills: {
             type: 'array',
             items: { type: 'string' },
@@ -335,8 +335,8 @@ export function registerCosTools(cosRt) {
           },
           grantReason: {
             type: 'string',
-            maxLength: 160,
-            description: 'Concise citation of the owner authorization in this turn (required when invoking edit_commit or edit_commit_push outside an Action Card).',
+            maxLength: 320,
+            description: 'Concise citation of the owner authorization in this turn (<= 320 chars; required when invoking edit_commit or edit_commit_push outside an Action Card).',
           },
           autoDonePolicy: {
             type: 'string',
@@ -376,39 +376,11 @@ export function registerCosTools(cosRt) {
           if (
             err instanceof CosHttpError
             && (
-              err.code === 'unmet_dependencies'
-              || err.code === 'changed'
-              || err.code === 'project_mismatch'
-              || err.code === 'idempotency_conflict'
+              (err.status >= 400 && err.status < 500)
               || err.code === 'dispatch_outcome_unknown'
-              || err.code === 'dispatch_precondition_failed'
-              || err.code === 'duplicate_active_dispatch'
-              || err.code === 'max_concurrent_workers_exceeded'
-              || err.code === 'max_dispatches_per_run_exceeded'
-              || err.code === 'l2_grant_project_denied'
-              || err.code === 'l2_grant_force_denied'
-              || err.code === 'l2_grant_worktree_required'
-              || err.code === 'l2_grant_cwd_denied'
-              || err.code === 'l2_grant_desk_mismatch'
-              || err.code === 'l2_grant_engine_denied'
               || err.code === 'acp_engine_unavailable'
-              || err.code === 'invalid_acp_mode'
-              || err.code === 'invalid_engine'
-              || err.code === 'invalid_model_selection'
-              || err.code === 'acp_bypass_denied'
+              || err.code === 'MACHINE_OFFLINE'
               || err.code === 'ROUTER_FROZEN'
-              || err.code === 'auto_relay_readonly'
-              || err.code === 'loop_report_only'
-              || err.code === 'reply_only_blocked'
-              || err.code === 'invalid_grant_tier'
-              || err.code === 'invalid_allowed_branch'
-              || err.code === 'invalid_grant_scope'
-              || err.code === 'invalid_auto_done_policy'
-              || err.code === 'combo_grant_owner_only'
-              || err.code === 'combo_grant_judge_denied'
-              || err.code === 'combo_grant_requires_action_card'
-              || err.code === 'combo_grant_reason_required'
-              || err.code === 'combo_grant_branch_required'
             )
           ) {
             return {
@@ -458,13 +430,26 @@ export function registerCosTools(cosRt) {
           )
         }
         const raw = args && typeof args === 'object' ? args : {}
-        return cosRt.steerWorker({
-          deskId: ownerDesk.id,
-          ...(raw.taskId !== undefined ? { taskId: raw.taskId } : {}),
-          ...(raw.sessionId !== undefined ? { sessionId: raw.sessionId } : {}),
-          ...(raw.message !== undefined ? { message: raw.message } : {}),
-          ...(raw.behavior !== undefined ? { behavior: raw.behavior } : {}),
-        }, sid)
+        try {
+          return await cosRt.steerWorker({
+            deskId: ownerDesk.id,
+            ...(raw.taskId !== undefined ? { taskId: raw.taskId } : {}),
+            ...(raw.sessionId !== undefined ? { sessionId: raw.sessionId } : {}),
+            ...(raw.message !== undefined ? { message: raw.message } : {}),
+            ...(raw.behavior !== undefined ? { behavior: raw.behavior } : {}),
+          }, sid)
+        } catch (err) {
+          if (err instanceof CosHttpError && err.status >= 400 && err.status < 500) {
+            return {
+              ok: false,
+              error: err.code,
+              code: err.code,
+              message: err.message,
+              ...err.extra,
+            }
+          }
+          throw err
+        }
       },
     }), 'chief-of-staff: cos_steer tool')
 

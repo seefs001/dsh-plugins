@@ -657,7 +657,7 @@ window.__ModuleLoader__.load({
     }
 
     function githubDshFsTarget(norm) {
-      const m = /(?:^|\/)\.dsh\/ro\/github\/(.+?)\/*$/.exec(norm)
+      const m = /(?:^|\/)\.dsh\/ro\/github\/(.+?)\/*$/.exec(norm) ?? /^dshfs:\/\/ro\/github\/(.+?)\/*$/.exec(norm)
       if (!m) return null
       const segs = m[1].split('/')
       if (segs.length < 3 || segs.some(s => !s || s === '.' || s === '..') || segs.at(-1) === '_SCHEMA.md') return null
@@ -741,7 +741,7 @@ window.__ModuleLoader__.load({
       const norm = rawPath.replace(/\\/g, '/')
       const str = v => (typeof v === 'string' && v ? v : '')
       const cleanId = (s, noNew = true) => (s && !s.startsWith('_') && (!noNew || !s.startsWith('new-')) && !s.endsWith('.conflict') && !s.endsWith('.conflict.md') && !s.endsWith('.error.json') ? s : '')
-      const rel = /(?:^|\/)\.dsh\/(.+)$/.exec(norm)?.[1] ?? ''
+      const rel = /(?:^|\/)\.dsh\/(.+)$/.exec(norm)?.[1] ?? /^dshfs:\/\/((?:fs|ro|run)(?:\/.*)?)$/.exec(norm)?.[1] ?? ''
       if (/^fs\/board\/chief-of-staff(?:\/|$)/.test(rel)) {
         const cm = /^fs\/board\/chief-of-staff\/desks\/([^/]+)(?:\/wiki\/(.+\.md))?/.exec(rel)
         const deskId = cleanId(cm?.[1] ?? '', false)
@@ -873,7 +873,7 @@ window.__ModuleLoader__.load({
           if (!id || segments.length === 0) return null
           const decoded = segments.map(decodeURIComponent)
           const joined = decoded.join('/')
-          const path = /^[A-Za-z]:/.test(decoded[0]) || joined.startsWith('/') ? joined : `/${joined}`
+          const path = /^[A-Za-z]:/.test(decoded[0]) || joined.startsWith('/') || /^dshfs:\/\/(?:fs|ro|run)(?:\/|$)/.test(joined) || joined === '~' || joined.startsWith('~/') ? joined : `/${joined}`
           return hostId ? { sessionId: decodeURIComponent(id), path, hostId } : { sessionId: decodeURIComponent(id), path }
         }
         if (scope === 'absolute') {
@@ -1982,6 +1982,7 @@ window.__ModuleLoader__.load({
     function resolveFilePathFor(cwd, path, home) {
       if (typeof path !== 'string' || !path) return ''
       const normalized = path.replace(/\\/g, '/')
+      if (/^dshfs:\/\/(?:fs|ro|run)(?:\/|$)/.test(normalized)) return normalized
       if (normalized.startsWith('~/')) {
         return typeof home === 'string' && home ? joinCwd(home, normalized.slice(2)) : normalized
       }
@@ -1989,7 +1990,8 @@ window.__ModuleLoader__.load({
       return absolute ? normalized : joinCwd(cwd, normalized)
     }
     function fileAddressFor(sessionId, cwd, path, hostId) {
-      return sessionFileAddress(sessionId, resolveFilePathFor(cwd, path), hostId)
+      const resolved = resolveFilePathFor(cwd, path)
+      return sessionFileAddress(sessionId, resolved, /^dshfs:\/\/(?:fs|ro|run)(?:\/|$)/.test(resolved) ? undefined : hostId)
     }
   },
   meta: () => ({

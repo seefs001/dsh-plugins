@@ -191,13 +191,19 @@ export function buildPolicyEnvelopeSpec({
   grantTier = 'read_only',
   writePaths = [],
   readOnlyPaths = [],
-  workspaceRoot = '/',
+  workspaceRoot = '',
   dshFsRoots = null,
   nmemAgentId = null,
   allowNetwork = false,
   ttlMs = DEFAULT_POLICY_TTL_MS,
   expiresAtMs = null,
 } = {}) {
+  const cleanWorkspaceRoot = cleanStr(workspaceRoot, MAX_PATH_LEN)
+  if (!cleanWorkspaceRoot || cleanWorkspaceRoot === '/') {
+    const err = new Error('Concrete workspaceRoot is required for execution policy envelope')
+    err.code = 'MISSING_WORKSPACE_ROOT'
+    throw err
+  }
   const now = Date.now()
   const safeTtl = typeof ttlMs === 'number' && Number.isFinite(ttlMs) && ttlMs > 0 ? Math.floor(ttlMs) : DEFAULT_POLICY_TTL_MS
   const safeExpires = typeof expiresAtMs === 'number' && Number.isFinite(expiresAtMs) && expiresAtMs > now
@@ -226,7 +232,7 @@ export function buildPolicyEnvelopeSpec({
     ...(turnId ? { turnId: cleanStr(turnId, 128) } : {}),
     grantTier: protocolTier,
     cosGrantTier: cleanStr(grantTier, 48) || protocolTier,
-    workspaceRoot: cleanStr(workspaceRoot, MAX_PATH_LEN) || '/',
+    workspaceRoot: cleanWorkspaceRoot,
     writePaths: cleanWrites,
     readOnlyPaths: cleanReadOnly,
     dshFsRoots: resolvedDshFsRoots,
@@ -287,19 +293,23 @@ export async function callDaemonRpc(ctxOrRegistry, machineId, domain, method, pa
     throw err
   }
   const signal = opts.signal
-  if (typeof registry.dispatchRpc === 'function') {
-    let policyEnvelope = opts.policyEnvelope
-    if (!policyEnvelope) {
+  let policyEnvelope = opts.policyEnvelope
+  if (!policyEnvelope) {
+    const hasSigner = typeof registry.signPolicyEnvelope === 'function' || typeof registry.issuePolicyEnvelope === 'function'
+    if (hasSigner) {
+      const workspaceRoot = cleanStr(opts.workspaceRoot || params.repoPath || params.worktreePath || params.cwd, MAX_PATH_LEN)
       const signed = await signExecutionPolicyEnvelope(registry, {
         machineId: targetMachine,
         sessionId: opts.sessionId || 'cos-control',
         grantTier: opts.grantTier || 'read_only',
-        workspaceRoot: opts.workspaceRoot || params.repoPath || params.worktreePath || '/',
+        workspaceRoot,
         writePaths: opts.writePaths || [],
         readOnlyPaths: opts.readOnlyPaths || [],
-      }).catch(() => null)
+      })
       policyEnvelope = signed?.envelope
     }
+  }
+  if (typeof registry.dispatchRpc === 'function') {
     const res = await registry.dispatchRpc(targetMachine, {
       requestId: `cos_${randomUUID()}`,
       domain,
@@ -310,20 +320,20 @@ export async function callDaemonRpc(ctxOrRegistry, machineId, domain, method, pa
     return unwrapRpcResponse(res)
   }
   if (typeof registry.rpc === 'function') {
-    return unwrapRpcResponse(await registry.rpc(targetMachine, method, params, { signal, policyEnvelope: opts.policyEnvelope }))
+    return unwrapRpcResponse(await registry.rpc(targetMachine, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   if (typeof registry.call === 'function') {
-    return unwrapRpcResponse(await registry.call(targetMachine, method, params, { signal, policyEnvelope: opts.policyEnvelope }))
+    return unwrapRpcResponse(await registry.call(targetMachine, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   if (typeof registry.invoke === 'function') {
-    return unwrapRpcResponse(await registry.invoke(targetMachine, method, params, { signal, policyEnvelope: opts.policyEnvelope }))
+    return unwrapRpcResponse(await registry.invoke(targetMachine, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   const dot = method.indexOf('.')
   const ns = dot > 0 ? method.slice(0, dot) : domain
   const fnName = dot > 0 ? method.slice(dot + 1) : method
   const domainObj = registry[ns]
   if (domainObj && typeof domainObj[fnName] === 'function') {
-    return unwrapRpcResponse(await domainObj[fnName](targetMachine, params, { signal, policyEnvelope: opts.policyEnvelope }))
+    return unwrapRpcResponse(await domainObj[fnName](targetMachine, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   const err = new Error(`Daemon RPC method "${method}" not supported`)
   err.code = 'UNSUPPORTED_CAPABILITY'
@@ -357,7 +367,7 @@ export async function createRemoteWorktree(ctxOrRegistry, {
     policyEnvelope,
     sessionId,
     grantTier: 'workspace_write',
-    workspaceRoot: cleanRepo || '/',
+    workspaceRoot: cleanRepo,
     writePaths: [resolvedTargetDir, cleanRepo].filter(Boolean),
   })
   const worktreePath = cleanStr(raw?.path ?? raw?.worktreePath ?? raw?.targetDir, MAX_PATH_LEN) || resolvedTargetDir
@@ -377,7 +387,7 @@ export async function listRemoteWorktrees(ctxOrRegistry, { machineId, repoPath, 
   const cleanRepo = cleanStr(repoPath, MAX_PATH_LEN)
   const raw = await callDaemonRpc(ctxOrRegistry, machineId, 'worktree', 'worktree.list', {
     repoPath: cleanRepo,
-  }, { policyEnvelope, workspaceRoot: cleanRepo || '/' })
+  }, { policyEnvelope, workspaceRoot: cleanRepo })
   if (Array.isArray(raw)) return raw
   if (Array.isArray(raw?.worktrees)) return raw.worktrees
   if (Array.isArray(raw?.items)) return raw.items
@@ -400,7 +410,7 @@ export async function removeRemoteWorktree(ctxOrRegistry, {
   }, {
     policyEnvelope,
     grantTier: 'workspace_write',
-    workspaceRoot: cleanRepo || cleanWt || '/',
+    workspaceRoot: cleanRepo || cleanWt,
     writePaths: [cleanWt, cleanRepo].filter(Boolean),
   })
   return { ok: true, removed: true, machineId, repoPath: cleanRepo, worktreePath: cleanWt, raw }
@@ -421,7 +431,7 @@ export async function pruneRemoteWorktrees(ctxOrRegistry, {
     const raw = await callDaemonRpc(ctxOrRegistry, machineId, 'worktree', 'worktree.prune', params, {
       policyEnvelope,
       grantTier: 'workspace_write',
-      workspaceRoot: cleanRepo || '/',
+      workspaceRoot: cleanRepo,
       writePaths: [cleanRepo].filter(Boolean),
     })
     return { ok: true, method: 'worktree.prune', raw }
@@ -431,7 +441,7 @@ export async function pruneRemoteWorktrees(ctxOrRegistry, {
         const gcRaw = await callDaemonRpc(ctxOrRegistry, machineId, 'worktree', 'worktree.gc', params, {
           policyEnvelope,
           grantTier: 'workspace_write',
-          workspaceRoot: cleanRepo || '/',
+          workspaceRoot: cleanRepo,
           writePaths: [cleanRepo].filter(Boolean),
         })
         return { ok: true, method: 'worktree.gc', raw: gcRaw }
@@ -442,7 +452,7 @@ export async function pruneRemoteWorktrees(ctxOrRegistry, {
     const gcRaw = await callDaemonRpc(ctxOrRegistry, machineId, 'worktree', 'worktree.gc', params, {
       policyEnvelope,
       grantTier: 'workspace_write',
-      workspaceRoot: cleanRepo || '/',
+      workspaceRoot: cleanRepo,
       writePaths: [cleanRepo].filter(Boolean),
     })
     return { ok: true, method: 'worktree.gc', raw: gcRaw }

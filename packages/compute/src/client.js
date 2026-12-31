@@ -464,7 +464,7 @@ window.__ModuleLoader__.load({
             'aria-haspopup': 'dialog',
             'aria-expanded': open,
             onClick: openModal,
-          }, compact ? null : triggerLabel)
+          }, h('span', { className: 'dcompute-trigger-lbl' }, triggerLabel))
 
           const trigger = (compact || badgeClipped)
             ? h(Tooltip, { label: badge ? `${t('title')} · ${badge.id}` : t('title'), side: 'top', portal: true }, triggerBtn)
@@ -508,7 +508,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => '.dcompute-trigger-icon{display:inline-flex;align-items:center;gap:4px}.dcompute-trigger.dcompute-trigger{height:auto;min-height:22px;padding:1px 8px;gap:5px;border-radius:var(--dsw-radius-sm,8px);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.dcompute-trigger-compact.dcompute-trigger-compact{padding:1px 5px}@media (pointer:coarse){.dcompute-trigger.dcompute-trigger{min-height:28px}}',
+        text: () => '.dcompute-trigger-icon{display:inline-flex;align-items:center;gap:4px}.dcompute-trigger.dcompute-trigger{height:auto;min-height:22px;padding:1px 8px;gap:5px;border-radius:var(--dsw-radius-sm,8px);font-size:calc(var(--dsh-content-font-size-secondary,13px) - 1px);line-height:calc(20px + var(--dsh-content-font-delta-secondary,0px))}.dcompute-trigger-compact.dcompute-trigger-compact{padding:1px 5px}.dcompute-trigger-compact .dcompute-trigger-lbl{display:none}[data-hero-options-open] .dcompute-trigger-compact.dcompute-trigger-compact{padding:1px 8px}[data-hero-options-open] .dcompute-trigger-compact .dcompute-trigger-lbl{display:inline}@media (pointer:coarse){.dcompute-trigger.dcompute-trigger{min-height:32px}}',
       },
     },
   }),

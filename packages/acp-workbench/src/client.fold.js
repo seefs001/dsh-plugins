@@ -27,10 +27,11 @@ window.__ModuleLoader__.load({
     }
     function fileAddressFor(targetSessionId, cwd, path, hostId) {
       const normalized = path.replace(/\\/gu, '/')
-      const absolute = normalized.startsWith('/') || /^[A-Za-z]:\//u.test(normalized) || normalized.startsWith('//')
+      const isDshUri = /^dshfs:\/\/(?:fs|ro|run)(?:\/|$)/u.test(normalized)
+      const absolute = normalized.startsWith('/') || /^[A-Za-z]:\//u.test(normalized) || normalized.startsWith('//') || isDshUri || normalized.startsWith('~/')
       const target = absolute ? normalized : joinCwd(cwd, normalized)
       const base = `dsh-resource://file/session/${encodeSegment(targetSessionId)}/${target.split('/').map(encodeSegment).join('/')}`
-      return hostId ? `${base}?host=${encodeURIComponent(hostId)}` : base
+      return hostId && !isDshUri ? `${base}?host=${encodeURIComponent(hostId)}` : base
     }
     function hasControlChar(text) {
       for (let i = 0; i < text.length; i++) {

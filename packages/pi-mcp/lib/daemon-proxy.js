@@ -69,7 +69,7 @@ const DAEMON_REGISTRY_FN_KEYS = [
   'call',
   'invoke',
 ]
-const DAEMON_REGISTRY_OBJECT_KEYS = ['mcp', 'subprocess']
+const DAEMON_REGISTRY_OBJECT_KEYS = ['mcp']
 
 export function isDaemonRegistryLike(value) {
   if (!value || typeof value !== 'object') return false
@@ -219,27 +219,42 @@ function unwrapRpc(response) {
   return inner
 }
 
-async function callDaemonRpc(registry, machineId, domain, method, params, signal) {
-  if (typeof registry.dispatchRpc === 'function') {
-    let policyEnvelope
-    const signer = typeof registry.signPolicyEnvelope === 'function'
-      ? registry.signPolicyEnvelope.bind(registry)
-      : (typeof registry.issuePolicyEnvelope === 'function' ? registry.issuePolicyEnvelope.bind(registry) : null)
-    if (signer) {
-      try {
-        policyEnvelope = await signer({
-          machineId,
-          sessionId: `pi-mcp-${params.serverId || 'call'}`,
-          grantTier: 'workspace_write',
-          workspaceRoot: params.cwd || '/',
-          writePaths: [params.cwd || '/'],
-          allowNetwork: false,
-          nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
-          ttlMs: 300_000,
-          expiresAtMs: Date.now() + 300_000,
-        })
-      } catch {}
+async function signMcpPolicyEnvelope(registry, machineId, params = {}, opts = {}) {
+  if (opts.policyEnvelope) return opts.policyEnvelope
+  const signer = typeof registry.signPolicyEnvelope === 'function'
+    ? registry.signPolicyEnvelope.bind(registry)
+    : (typeof registry.issuePolicyEnvelope === 'function' ? registry.issuePolicyEnvelope.bind(registry) : null)
+  if (!signer) return undefined
+  const workspaceRoot = cleanStr(opts.workspaceRoot ?? params.cwd, 512)
+  if (!workspaceRoot || workspaceRoot === '/') {
+    const err = new Error('Concrete workspaceRoot is required for daemon MCP RPC')
+    err.code = 'MISSING_WORKSPACE_ROOT'
+    throw err
+  }
+  const grantTier = opts.grantTier || 'workspace_write'
+  try {
+    return await signer({
+      machineId,
+      sessionId: `pi-mcp-${params.serverId || 'call'}`,
+      grantTier,
+      workspaceRoot,
+      writePaths: grantTier === 'read_only' ? [] : [workspaceRoot],
+      allowNetwork: false,
+      nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+      ttlMs: 300_000,
+      expiresAtMs: Date.now() + 300_000,
+    })
+  } catch (error) {
+    if (error && typeof error === 'object' && !error.code) {
+      error.code = 'POLICY_SIGN_FAILED'
     }
+    throw error
+  }
+}
+
+async function callDaemonRpc(registry, machineId, domain, method, params, signal, opts = {}) {
+  const policyEnvelope = await signMcpPolicyEnvelope(registry, machineId, params, opts)
+  if (typeof registry.dispatchRpc === 'function') {
     const res = await registry.dispatchRpc(machineId, {
       requestId: `mcp_${randomUUID()}`,
       domain,
@@ -250,19 +265,19 @@ async function callDaemonRpc(registry, machineId, domain, method, params, signal
     return unwrapRpc(res)
   }
   if (typeof registry.rpc === 'function') {
-    return unwrapRpc(await registry.rpc(machineId, method, params, { signal }))
+    return unwrapRpc(await registry.rpc(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   if (typeof registry.call === 'function') {
-    return unwrapRpc(await registry.call(machineId, method, params, { signal }))
+    return unwrapRpc(await registry.call(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   if (typeof registry.invoke === 'function') {
-    return unwrapRpc(await registry.invoke(machineId, method, params, { signal }))
+    return unwrapRpc(await registry.invoke(machineId, method, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   const dot = method.indexOf('.')
   const ns = dot > 0 ? method.slice(0, dot) : domain
   const fnName = dot > 0 ? method.slice(dot + 1) : method
   if (registry[ns] && typeof registry[ns][fnName] === 'function') {
-    return unwrapRpc(await registry[ns][fnName](machineId, params, { signal }))
+    return unwrapRpc(await registry[ns][fnName](machineId, params, { signal, ...(policyEnvelope ? { policyEnvelope } : {}) }))
   }
   const err = new Error(`Daemon registry does not support "${method}"`)
   err.code = 'UNSUPPORTED_CAPABILITY'
@@ -283,18 +298,30 @@ export function createDaemonMcpProxy({ ctx, serverName, entry, logger = null }) 
     return reg
   }
 
+  const resolveWorkspaceRoot = () => {
+    const cwd = cleanStr(entry.cwd, 512)
+    if (!cwd || cwd === '/') {
+      const err = new Error(`Concrete cwd/workspaceRoot is required for daemon-placed MCP server "${serverName}"`)
+      err.code = 'MISSING_WORKSPACE_ROOT'
+      throw err
+    }
+    return cwd
+  }
+
   const ensureStarted = async (reg, machineId, signal) => {
     if (startedMachineId === machineId || entry.transport !== 'stdio') return
+    const cwd = resolveWorkspaceRoot()
     try {
       await callDaemonRpc(reg, machineId, 'mcp', 'mcp.stdioStart', {
         serverId: serverName,
         command: entry.command,
         args: Array.isArray(entry.args) ? entry.args : [],
-        cwd: entry.cwd || '/',
+        cwd,
         ...(entry.env && Object.keys(entry.env).length > 0 ? { env: entry.env } : {}),
-      }, signal)
+      }, signal, { workspaceRoot: cwd, grantTier: 'workspace_write' })
       startedMachineId = machineId
     } catch (err) {
+      if (err?.code === 'MISSING_WORKSPACE_ROOT' || err?.code === 'POLICY_SIGN_FAILED') throw err
       if (err?.code !== 'UNSUPPORTED_CAPABILITY') {
         logger?.warn?.(`pi-mcp: daemon mcp.stdioStart skipped for "${serverName}" on "${machineId}": ${err?.message ?? err}`)
       }
@@ -304,10 +331,11 @@ export function createDaemonMcpProxy({ ctx, serverName, entry, logger = null }) 
   const listTools = async ({ machineId: overrideMachineId = null, signal } = {}) => {
     const reg = requireRegistry()
     const { machineId } = resolveTargetMachine(reg, entry, overrideMachineId)
+    const workspaceRoot = resolveWorkspaceRoot()
     await ensureStarted(reg, machineId, signal)
     const res = await callDaemonRpc(reg, machineId, 'mcp', 'mcp.listTools', {
       serverId: serverName,
-    }, signal)
+    }, signal, { workspaceRoot, grantTier: 'read_only' })
     const tools = Array.isArray(res) ? res : (Array.isArray(res?.tools) ? res.tools : [])
     return { ok: true, server: serverName, placement: 'daemon', machineId, tools }
   }
@@ -317,6 +345,7 @@ export function createDaemonMcpProxy({ ctx, serverName, entry, logger = null }) 
     if (!cleanTool) throw new Error('toolName is required')
     const reg = requireRegistry()
     const { machineId } = resolveTargetMachine(reg, entry, overrideMachineId)
+    const workspaceRoot = resolveWorkspaceRoot()
     await ensureStarted(reg, machineId, signal)
     const argsJson = JSON.stringify(args && typeof args === 'object' ? args : {})
     const attempts = [
@@ -326,27 +355,18 @@ export function createDaemonMcpProxy({ ctx, serverName, entry, logger = null }) 
     let lastErr = null
     for (const [domain, method, params] of attempts) {
       try {
-        const result = await callDaemonRpc(reg, machineId, domain, method, params, signal)
+        const result = await callDaemonRpc(reg, machineId, domain, method, params, signal, { workspaceRoot, grantTier: 'workspace_write' })
         return { ok: true, server: serverName, toolName: cleanTool, placement: 'daemon', machineId, via: method, result }
       } catch (err) {
         lastErr = err
         if (err?.code !== 'UNSUPPORTED_CAPABILITY' && err?.code !== 'NOT_FOUND') break
       }
     }
-    if (entry.transport === 'stdio' && entry.command) {
-      const execRes = await callDaemonRpc(reg, machineId, 'subprocess', 'subprocess.exec', {
-        command: entry.command,
-        args: Array.isArray(entry.args) ? entry.args : [],
-        cwd: entry.cwd || '/',
-        env: {
-          ...entry.env,
-          DSH_MCP_TOOL_NAME: cleanTool,
-          DSH_MCP_TOOL_ARGS_JSON: argsJson,
-        },
-        timeoutMs: entry.toolCallTimeoutMs ?? 30_000,
-        streamOutput: false,
-      }, signal)
-      return { ok: true, server: serverName, toolName: cleanTool, placement: 'daemon', machineId, via: 'subprocess.exec', result: execRes }
+    if (lastErr?.code === 'UNSUPPORTED_CAPABILITY' || lastErr?.code === 'NOT_FOUND') {
+      const err = new Error(`Daemon machine "${machineId}" does not support remote MCP tool execution for "${serverName}.${cleanTool}"`)
+      err.code = 'UNSUPPORTED_CAPABILITY'
+      err.cause = lastErr
+      throw err
     }
     throw lastErr ?? new Error(`Daemon MCP call failed for "${serverName}.${cleanTool}"`)
   }
@@ -360,7 +380,9 @@ export function createDaemonMcpProxy({ ctx, serverName, entry, logger = null }) 
     const reg = resolveDaemonRegistry(ctx)
     if (!reg) return
     try {
-      await callDaemonRpc(reg, mid, 'mcp', 'mcp.stdioStop', { serverId: serverName })
+      const workspaceRoot = cleanStr(entry.cwd, 512)
+      if (!workspaceRoot || workspaceRoot === '/') return
+      await callDaemonRpc(reg, mid, 'mcp', 'mcp.stdioStop', { serverId: serverName }, undefined, { workspaceRoot, grantTier: 'read_only' })
     } catch {}
   }
 

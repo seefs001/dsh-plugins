@@ -280,6 +280,15 @@ window.__ModuleLoader__.load({
       if (typeof path !== 'string' || !path) return null
       const norm = path.replace(/\\/g, '/').replace(/\/+$/, '')
       const candidates = []
+      const dshUriMatch = /^dshfs:\/\/(fs|ro|run)(?:\/(.*))?$/u.exec(norm)
+      if (dshUriMatch) {
+        const [, area, rest = ''] = dshUriMatch
+        if (area === 'run' && (rest === 'scratch' || rest.startsWith('scratch/') || rest === 'view' || rest.startsWith('view/'))) {
+          candidates.push(`/.dsh/run/_/${rest}`)
+        } else {
+          candidates.push(rest ? `/.dsh/${area}/${rest}` : `/.dsh/${area}`)
+        }
+      }
       const lastIdx = norm.lastIndexOf('/.dsh/')
       if (lastIdx >= 0) candidates.push(norm.slice(lastIdx))
       const firstIdx = norm.indexOf('/.dsh/')
@@ -706,7 +715,7 @@ window.__ModuleLoader__.load({
         : undefined
 
       const fileLabel = isFileTool && displayPathLabel(path, cwd, home, resolvedLang)
-      const documentTitle = meta.documentTitle || (toolName === 'read' && /\/\.dsh\/fs\/board\/tasks\//.test(path)
+      const documentTitle = meta.documentTitle || (toolName === 'read' && /(?:\/\.dsh|dshfs:\/)\/fs\/board\/tasks\//.test(path)
         ? /^---\r?\n(?:(?!---)[^\n]*\n)*?title:[ \t]*["']?([^\n\r]+?)["']?\r?$/m.exec(text)?.[1] : '')
       const fileTip = isFileTool ? [receiptTip || documentTitle, `${t('open')}: ${path}${line ? `:${line}` : ''}`].filter(Boolean).join('\n') : ''
       const extraFiles = toolName === 'edit' && diffs && diffs.length > 1 ? ` +${diffs.length - 1}` : ''

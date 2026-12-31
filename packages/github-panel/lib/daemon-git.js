@@ -22,6 +22,18 @@ export function getDaemonRegistry(ctx) {
   return Object.hasOwn(ctx, 'daemonRegistry') ? (ctx['daemonRegistry'] ?? null) : null
 }
 
+export function isSafeGitRef(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) return false
+  if (value.startsWith('-') || value.startsWith('/')) return false
+  if (value.includes('../') || value.includes('\\')) return false
+  if (/[\s;|&$`]/u.test(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  return true
+}
+
 export function isRemoteMachineId(value) {
   if (typeof value !== 'string') return false
   const trimmed = value.trim()
@@ -306,7 +318,10 @@ function resolveBranchRemoteHints(branch, config, remoteHeadRemotes, remotesMap)
   return { configuredRemote, branchPushRemote, pushDefault: config.pushDefault, remoteHeadRemotes, trackedRemotes }
 }
 
-export async function detectRemoteGitHubRepo({ daemonRegistry, machineId, cwd, allowedHosts, signal, sessionId = '' }) {
+export async function detectRemoteGitHubRepo({ daemonRegistry, machineId, cwd, allowedHosts, signal, sessionId = '', baseRef = '', ref = '', branch: requestedBranch = '' }) {
+  if (baseRef && !isSafeGitRef(baseRef)) throw new Error('Invalid baseRef')
+  if (ref && !isSafeGitRef(ref)) throw new Error('Invalid ref')
+  if (requestedBranch && !isSafeGitRef(requestedBranch)) throw new Error('Invalid branch')
   if (!daemonRegistry || !isRemoteMachineId(machineId) || typeof cwd !== 'string' || !cwd) return null
   const record = getMachineRecord(daemonRegistry, machineId)
   if (record?.status === 'offline' || record?.status === 'revoked' || record?.status === 'archived') return null
@@ -316,26 +331,35 @@ export async function detectRemoteGitHubRepo({ daemonRegistry, machineId, cwd, a
     : AbortSignal.timeout(GIT_TIMEOUT_MS)
 
   async function issuePolicy() {
-    if (typeof daemonRegistry.issuePolicyEnvelope !== 'function') return undefined
-    try {
-      return await daemonRegistry.issuePolicyEnvelope({
-        machineId,
-        sessionId: sessionId || 'github-panel',
-        grantTier: 'read_only',
-        workspaceRoot: cwd,
-        writePaths: [],
-        allowNetwork: false,
-        nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
-        ttlMs: 30_000,
+    const signer = typeof daemonRegistry.signPolicyEnvelope === 'function'
+      ? daemonRegistry.signPolicyEnvelope.bind(daemonRegistry)
+      : (typeof daemonRegistry.issuePolicyEnvelope === 'function' ? daemonRegistry.issuePolicyEnvelope.bind(daemonRegistry) : null)
+    if (!signer) return undefined
+    if (!cwd || cwd === '/') {
+      throw Object.assign(new Error('Concrete workspaceRoot is required for remote GitHub repo detection'), {
+        code: 'MISSING_WORKSPACE_ROOT',
       })
-    } catch {
-      return undefined
     }
+    return signer({
+      machineId,
+      sessionId: sessionId || 'github-panel',
+      grantTier: 'read_only',
+      workspaceRoot: cwd,
+      writePaths: [],
+      allowNetwork: false,
+      nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+      ttlMs: 30_000,
+    })
   }
 
   async function callRpc(method, params) {
+    const policyEnvelope = await issuePolicy()
     if (typeof daemonRegistry.invoke === 'function') {
-      const raw = await daemonRegistry.invoke(machineId, method, params, { signal: combined, timeoutMs: GIT_TIMEOUT_MS })
+      const raw = await daemonRegistry.invoke(machineId, method, params, {
+        signal: combined,
+        timeoutMs: GIT_TIMEOUT_MS,
+        ...(policyEnvelope ? { policyEnvelope } : {}),
+      })
       return unwrapRpc(raw)
     }
     if (typeof daemonRegistry.dispatchRpc === 'function') {
@@ -358,7 +382,6 @@ export async function detectRemoteGitHubRepo({ daemonRegistry, machineId, cwd, a
       } else {
         throw new Error(`Unsupported RPC method: ${method}`)
       }
-      const policyEnvelope = await issuePolicy()
       const res = await daemonRegistry.dispatchRpc(machineId, {
         requestId: randomUUID(),
         ...call,
@@ -404,7 +427,7 @@ export async function detectRemoteGitHubRepo({ daemonRegistry, machineId, cwd, a
   }
   if (!root) return null
 
-  let branch = typeof probeFact?.branch === 'string' && probeFact.branch ? probeFact.branch : null
+  let branch = typeof probeFact?.branch === 'string' && isSafeGitRef(probeFact.branch) ? probeFact.branch : null
   let shortSha = typeof probeFact?.headSha === 'string' && probeFact.headSha
     ? probeFact.headSha.slice(0, 7)
     : null
@@ -424,7 +447,8 @@ export async function detectRemoteGitHubRepo({ daemonRegistry, machineId, cwd, a
   ])
 
   if (branch === null && branchRes.status === 'fulfilled' && branchRes.value.startsWith(LOCAL_HEAD_PREFIX)) {
-    branch = branchRes.value.slice(LOCAL_HEAD_PREFIX.length)
+    const parsedBranch = branchRes.value.slice(LOCAL_HEAD_PREFIX.length)
+    if (isSafeGitRef(parsedBranch)) branch = parsedBranch
   }
   if (shortSha === null && shaRes.status === 'fulfilled' && shaRes.value) {
     shortSha = shaRes.value

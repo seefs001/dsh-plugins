@@ -8,6 +8,31 @@ export const name = 'herdr'
 export const inject = []
 
 const MAX_BODY_BYTES = 16 * 1024
+const MIN_TICKET_TTL_MS = 1_000
+const MAX_TICKET_TTL_MS = 300_000
+const DEFAULT_TICKET_TTL_MS = 60_000
+
+function clampTicketTtlMs(raw) {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_TICKET_TTL_MS
+  return Math.min(MAX_TICKET_TTL_MS, Math.max(MIN_TICKET_TTL_MS, Math.floor(raw)))
+}
+
+function resolveAuthoritativeAuthEpoch(ctx, peer) {
+  try {
+    const authEpochSvc = typeof ctx?.get === 'function' ? ctx.get('authEpoch') : null
+    if (typeof authEpochSvc?.getEpoch === 'function') {
+      const username = typeof peer?.principal?.username === 'string' && peer.principal.username
+        ? peer.principal.username
+        : (typeof peer?.principal?.id === 'string' && peer.principal.id ? peer.principal.id : '')
+      const epoch = username ? authEpochSvc.getEpoch(username) : authEpochSvc.getEpoch()
+      if (typeof epoch === 'number' && Number.isSafeInteger(epoch) && epoch >= 0) return epoch
+    }
+  } catch {}
+  if (typeof peer?.authEpoch === 'number' && Number.isSafeInteger(peer.authEpoch) && peer.authEpoch >= 0) {
+    return peer.authEpoch
+  }
+  return 0
+}
 
 async function readJsonBody(req) {
   const chunks = []
@@ -56,6 +81,7 @@ export function apply(ctx, config = {}) {
 
   const bridge = new HerdrWsBridge(coreClient, {
     daemonPty,
+    resolveAuthEpoch: peer => resolveAuthoritativeAuthEpoch(ctx, peer),
     onAttentionSeen(addr) {
       emitClear(addr, 'seen')
     },
@@ -103,8 +129,16 @@ export function apply(ctx, config = {}) {
   ctx.inject(['webServer'], scope => {
     scope.effect(() => scope.webServer.registerUpgrade({
       path: '/api/herdr/ws',
-      handler: (req, socket, head) => {
-        bridge.handleUpgrade(req, socket, head)
+      handler: (req, socket, head, peer) => {
+        if (peer?.principal?.kind !== 'owner') {
+          if (!socket.destroyed && !socket.writableEnded) {
+            const statusLine = peer === undefined ? '401 Unauthorized' : '403 Forbidden'
+            try { socket.write(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\n\r\n`) } catch {}
+          }
+          try { socket.destroy() } catch {}
+          return
+        }
+        bridge.handleUpgrade(req, socket, head, peer)
       },
     }))
 
@@ -156,8 +190,8 @@ export function apply(ctx, config = {}) {
             machineId: body.machineId ?? '',
             ptyId: body.ptyId ?? '',
             clientSessionId: body.clientSessionId ?? peer?.sessionId ?? '',
-            authEpoch: typeof body.authEpoch === 'number' ? body.authEpoch : (typeof peer?.authEpoch === 'number' ? peer.authEpoch : 1),
-            ttlMs: body.ttlMs,
+            authEpoch: resolveAuthoritativeAuthEpoch(ctx, peer),
+            ttlMs: clampTicketTtlMs(body.ttlMs),
           })
           sendJson(res, ticketRes.ok ? 200 : 503, ticketRes)
         } catch (err) {

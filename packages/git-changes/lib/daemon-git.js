@@ -15,6 +15,18 @@ export function getDaemonRegistry(ctx) {
   return Object.hasOwn(ctx, 'daemonRegistry') ? (ctx['daemonRegistry'] ?? null) : null
 }
 
+export function isSafeGitRef(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) return false
+  if (value.startsWith('-') || value.startsWith('/')) return false
+  if (value.includes('../') || value.includes('\\')) return false
+  if (/[\s;|&$`]/u.test(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  return true
+}
+
 export function isRemoteMachineId(value) {
   if (typeof value !== 'string') return false
   const trimmed = value.trim()
@@ -186,29 +198,40 @@ export function createRemoteChangesGit({ daemonRegistry, machineId, cwd, buildGi
   }
 
   async function issuePolicy(workspaceRoot, grantTier) {
-    if (typeof daemonRegistry.issuePolicyEnvelope !== 'function') return undefined
-    try {
-      return await daemonRegistry.issuePolicyEnvelope({
-        machineId,
-        sessionId: sessionId || 'git-changes',
-        grantTier,
-        workspaceRoot: workspaceRoot || cwd || '/',
-        writePaths: grantTier === 'read_only' ? [] : [workspaceRoot || cwd || '/'],
-        allowNetwork: grantTier !== 'read_only',
-        nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
-        ttlMs: 30_000,
-      })
-    } catch {
-      return undefined
+    const signer = typeof daemonRegistry.signPolicyEnvelope === 'function'
+      ? daemonRegistry.signPolicyEnvelope.bind(daemonRegistry)
+      : (typeof daemonRegistry.issuePolicyEnvelope === 'function' ? daemonRegistry.issuePolicyEnvelope.bind(daemonRegistry) : null)
+    if (!signer) return undefined
+    const resolvedRoot = workspaceRoot || cwd
+    if (!resolvedRoot || resolvedRoot === '/') {
+      throw new OpError(400, 'Concrete workspaceRoot is required for remote Git RPC')
     }
+    return signer({
+      machineId,
+      sessionId: sessionId || 'git-changes',
+      grantTier,
+      workspaceRoot: resolvedRoot,
+      writePaths: grantTier === 'read_only' ? [] : [resolvedRoot],
+      allowNetwork: grantTier !== 'read_only',
+      nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+      ttlMs: 30_000,
+    })
   }
 
   async function callRpc(method, params, { timeoutMs = DEFAULT_READ_TIMEOUT_MS, signal, write = false } = {}) {
+    if (method === 'git.diff' && params?.baseRef !== undefined && params.baseRef !== '' && !isSafeGitRef(params.baseRef)) {
+      throw new OpError(400, 'Invalid baseRef')
+    }
     const combined = signal
       ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
       : AbortSignal.timeout(timeoutMs)
+    const policyEnvelope = await issuePolicy(params.repoPath ?? params.cwd ?? cwd, write ? 'workspace_write' : 'read_only')
     if (typeof daemonRegistry.invoke === 'function') {
-      const raw = await daemonRegistry.invoke(machineId, method, params, { signal: combined, timeoutMs })
+      const raw = await daemonRegistry.invoke(machineId, method, params, {
+        signal: combined,
+        timeoutMs,
+        ...(policyEnvelope ? { policyEnvelope } : {}),
+      })
       return unwrapRpc(raw)
     }
     if (typeof daemonRegistry.dispatchRpc === 'function') {
@@ -244,7 +267,6 @@ export function createRemoteChangesGit({ daemonRegistry, machineId, cwd, buildGi
       } else {
         throw Object.assign(new Error(`Unsupported RPC method: ${method}`), { code: 'UNSUPPORTED_CAPABILITY' })
       }
-      const policyEnvelope = await issuePolicy(params.repoPath ?? params.cwd ?? cwd, write ? 'workspace_write' : 'read_only')
       const response = await daemonRegistry.dispatchRpc(machineId, {
         requestId: randomUUID(),
         ...call,
@@ -316,6 +338,9 @@ export function createRemoteChangesGit({ daemonRegistry, machineId, cwd, buildGi
   }
 
   async function fetchDiff(repoRoot, { baseRef, staged = false, filePath, signal } = {}) {
+    if (baseRef !== undefined && baseRef !== null && baseRef !== '' && !isSafeGitRef(baseRef)) {
+      throw new OpError(400, 'Invalid baseRef')
+    }
     if (!filePath) {
       try {
         const res = await callRpc('git.diff', {

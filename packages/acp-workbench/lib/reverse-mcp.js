@@ -1,6 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { open as openFile, readFile, readdir, stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { formatErrorMessage } from './activity.js'
 import {
   ACP_RO_URI_ROOT,
@@ -11,12 +12,13 @@ import {
   resolveCoreDshFs,
   resolveDaemonRegistry,
 } from './daemon-acp.js'
-import { acpRoDir, getDshHomeDir, isWithinDir } from './dsh-fs.js'
+import { acpRoDir, getDshHomeDir, isWithinDir, safePathSegment } from './dsh-fs.js'
 import { handleMcpBridgeRequest } from './mcp-bridge.js'
 
 export const DSH_FS_MASTER_SERVER_NAME = 'dsh_fs_master'
 export const REVERSE_MCP_DEFAULT_TTL_MS = 15 * 60_000
 const MAX_READ_CHARS = 128 * 1024
+const ALLOWED_DSH_FS_TOOLS = new Set(['dshfs_read', 'dshfs_list', 'dshfs_stat'])
 
 function safeTokenEqual(left, right) {
   if (typeof left !== 'string' || typeof right !== 'string' || !left || !right) return false
@@ -133,14 +135,23 @@ function parseDshFsUri(rawUri) {
   const rest = trimmed.slice('dshfs://'.length)
   const slash = rest.indexOf('/')
   const area = slash === -1 ? rest : rest.slice(0, slash)
-  const rel = slash === -1 ? '' : rest.slice(slash + 1).replace(/^\/+/u, '')
+  const rawRel = slash === -1 ? '' : rest.slice(slash + 1).replaceAll('\\', '/').replace(/^\/+/u, '')
   if (area !== 'ro' && area !== 'fs' && area !== 'run') {
     return { ok: false, message: `Unsupported dshfs area "${area}"` }
   }
-  if (rel.includes('\0') || rel.split('/').some(seg => seg === '..')) {
+  if (rawRel.includes('\0')) {
     return { ok: false, message: 'Path traversal is not permitted in dshfs URI' }
   }
-  return { ok: true, area, relativePath: rel, writable: area !== 'ro', uri: rel ? `dshfs://${area}/${rel}` : `dshfs://${area}` }
+  const clean = []
+  for (const seg of rawRel.split('/')) {
+    if (seg === '' || seg === '.') continue
+    if (seg === '..') {
+      return { ok: false, message: 'Path traversal is not permitted in dshfs URI' }
+    }
+    clean.push(seg)
+  }
+  const rel = clean.join('/')
+  return { ok: true, area, relativePath: rel, segments: clean, writable: area !== 'ro', uri: rel ? `dshfs://${area}/${rel}` : `dshfs://${area}` }
 }
 
 function resolveHubAreaRoot(area, dshHome = getDshHomeDir()) {
@@ -149,57 +160,111 @@ function resolveHubAreaRoot(area, dshHome = getDshHomeDir()) {
   return resolve(dshHome, 'run')
 }
 
-async function handleDshFsToolCall(ctx, toolName, args = {}) {
+function canonicalizePathSync(candidate) {
+  const abs = resolve(candidate)
+  const trailing = []
+  let cursor = abs
+  for (;;) {
+    try {
+      const real = realpathSync(cursor)
+      return trailing.length === 0 ? real : join(real, ...trailing.toReversed())
+    } catch {
+      const parent = dirname(cursor)
+      if (parent === cursor) return abs
+      trailing.push(basename(cursor))
+      cursor = parent
+    }
+  }
+}
+
+function scopeDshFsRunRequest(parsed, sessionId) {
+  if (parsed.area !== 'run') {
+    return { ok: true, effectiveUri: parsed.uri, sessionPrefix: '', scopedRel: parsed.relativePath }
+  }
+  const normalizedSession = typeof sessionId === 'string' && sessionId.trim() ? safePathSegment(sessionId, '') : ''
+  if (!normalizedSession) {
+    return { ok: false, message: 'Session scope is required for dshfs://run/ access' }
+  }
+  const parts = parsed.segments
+  if (parts.length === 0) {
+    return { ok: false, message: 'Cross-session dshfs://run/ listing is not permitted' }
+  }
+  if (parts[0] === 'scratch' || parts[0] === 'view') {
+    const scopedRel = `${normalizedSession}/${parts.join('/')}`
+    return { ok: true, effectiveUri: `dshfs://run/${scopedRel}`, sessionPrefix: normalizedSession, scopedRel: parts.join('/') }
+  }
+  if (parts[0] !== normalizedSession) {
+    return { ok: false, message: 'Cross-session dshfs://run/ access is not permitted' }
+  }
+  return { ok: true, effectiveUri: parsed.uri, sessionPrefix: normalizedSession, scopedRel: parts.slice(1).join('/') }
+}
+
+function resolveLocalDshFsPath(parsed, scoped) {
+  let root
+  let subRel
+  if (parsed.area === 'ro' && (parsed.relativePath === 'acp' || parsed.relativePath.startsWith('acp/'))) {
+    root = acpRoDir()
+    subRel = parsed.relativePath.slice(3).replace(/^\/+/u, '')
+  } else if (parsed.area === 'run') {
+    root = resolve(resolveHubAreaRoot('run'), scoped.sessionPrefix)
+    subRel = scoped.scopedRel
+  } else {
+    root = resolveHubAreaRoot(parsed.area)
+    subRel = parsed.relativePath
+  }
+  const targetPath = subRel ? resolve(root, subRel) : resolve(root)
+  const canonicalRoot = canonicalizePathSync(root)
+  const canonicalTarget = canonicalizePathSync(targetPath)
+  if (!isWithinDir(canonicalRoot, canonicalTarget)) {
+    return { ok: false, message: 'Target escapes mounted area' }
+  }
+  return { ok: true, targetPath: canonicalTarget }
+}
+
+async function handleDshFsToolCall(ctx, toolName, args = {}, { sessionId = '', machineId = '' } = {}) {
+  if (typeof toolName !== 'string' || !ALLOWED_DSH_FS_TOOLS.has(toolName)) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_FORBIDDEN', message: `Unsupported dsh_fs_master tool: ${String(toolName)}` })}` }],
+    }
+  }
   const uri = typeof args?.uri === 'string' && args.uri.trim() ? args.uri.trim() : ACP_RO_URI_ROOT
   const parsed = parseDshFsUri(uri)
   if (!parsed.ok) {
     return { isError: true, content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_INVALID_URI', message: parsed.message })}` }] }
   }
-  if (toolName === 'dshfs_write') {
-    if (!parsed.writable) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_READ_ONLY', uri: parsed.uri, message: 'dshfs://ro/* is read-only and Hub-authoritative' })}` }],
-      }
-    }
-    const coreDshFs = resolveCoreDshFs(ctx)
-    if (typeof coreDshFs?.handleRemoteRequest === 'function') {
-      const resp = await coreDshFs.handleRemoteRequest({
-        method: 'dshfs.write',
-        uri: parsed.uri,
-        content: typeof args?.content === 'string' ? args.content : '',
-        mode: typeof args?.mode === 'string' ? args.mode : 'update',
-        ...(typeof args?.expectedRev === 'number' ? { expectedRev: args.expectedRev } : {}),
-      })
-      return { isError: resp?.ok === false, content: [{ type: 'text', text: JSON.stringify(resp) }] }
-    }
-    return {
-      isError: true,
-      content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_FORBIDDEN', uri: parsed.uri, message: 'Remote write requires Hub ctx.dshFs service' })}` }],
-    }
+  const scoped = scopeDshFsRunRequest(parsed, sessionId)
+  if (!scoped.ok) {
+    return { isError: true, content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_FORBIDDEN', uri: parsed.uri, message: scoped.message })}` }] }
   }
   const coreDshFs = resolveCoreDshFs(ctx)
   const rpcMethod = toolName === 'dshfs_list' ? 'dshfs.list' : (toolName === 'dshfs_stat' ? 'dshfs.stat' : 'dshfs.read')
   if (typeof coreDshFs?.handleRemoteRequest === 'function') {
-    const resp = await coreDshFs.handleRemoteRequest({ method: rpcMethod, uri: parsed.uri })
+    const normalizedSession = typeof sessionId === 'string' ? sessionId.trim() : ''
+    const resp = coreDshFs.handleRemoteRequest.length === 1
+      ? await coreDshFs.handleRemoteRequest({
+        method: rpcMethod,
+        uri: scoped.effectiveUri,
+        ...(normalizedSession ? { sessionId: normalizedSession } : {}),
+        ...(machineId ? { machineId } : {}),
+      })
+      : await coreDshFs.handleRemoteRequest(machineId || 'remote', normalizedSession, {
+        method: rpcMethod,
+        uri: scoped.effectiveUri,
+      })
     return { isError: resp?.ok === false, content: [{ type: 'text', text: JSON.stringify(resp) }] }
   }
-  const root = parsed.area === 'ro' && (parsed.relativePath === 'acp' || parsed.relativePath.startsWith('acp/'))
-    ? acpRoDir()
-    : resolveHubAreaRoot(parsed.area)
-  const subRel = parsed.area === 'ro' && (parsed.relativePath === 'acp' || parsed.relativePath.startsWith('acp/'))
-    ? parsed.relativePath.slice(3).replace(/^\/+/u, '')
-    : parsed.relativePath
-  const targetPath = subRel ? resolve(root, subRel) : root
-  if (!isWithinDir(root, targetPath)) {
-    return { isError: true, content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_FORBIDDEN', message: 'Target escapes mounted area' })}` }] }
+  const localResolved = resolveLocalDshFsPath(parsed, scoped)
+  if (!localResolved.ok) {
+    return { isError: true, content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_FORBIDDEN', message: localResolved.message })}` }] }
   }
+  const targetPath = localResolved.targetPath
   try {
     if (toolName === 'dshfs_list') {
       const entries = await readdir(targetPath, { withFileTypes: true })
       const payload = {
         ok: true,
-        uri: parsed.uri,
+        uri: scoped.effectiveUri,
         entries: entries.map(item => ({ name: item.name, kind: item.isDirectory() ? 'directory' : 'file' })),
       }
       return { content: [{ type: 'text', text: JSON.stringify(payload) }] }
@@ -208,7 +273,7 @@ async function handleDshFsToolCall(ctx, toolName, args = {}) {
       const info = await stat(targetPath)
       const payload = {
         ok: true,
-        uri: parsed.uri,
+        uri: scoped.effectiveUri,
         kind: info.isDirectory() ? 'directory' : 'file',
         sizeBytes: info.size,
         readOnly: !parsed.writable,
@@ -217,16 +282,16 @@ async function handleDshFsToolCall(ctx, toolName, args = {}) {
     }
     const content = await readFile(targetPath, 'utf8')
     const clipped = content.length > MAX_READ_CHARS ? content.slice(0, MAX_READ_CHARS) : content
-    return { content: [{ type: 'text', text: JSON.stringify({ ok: true, uri: parsed.uri, content: clipped, truncated: content.length > MAX_READ_CHARS }) }] }
+    return { content: [{ type: 'text', text: JSON.stringify({ ok: true, uri: scoped.effectiveUri, content: clipped, truncated: content.length > MAX_READ_CHARS }) }] }
   } catch (error) {
     return {
       isError: true,
-      content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_NOT_FOUND', uri: parsed.uri, message: error?.message ?? 'Not found' })}` }],
+      content: [{ type: 'text', text: `DSH_FS_ERROR ${JSON.stringify({ code: 'DSH_FS_NOT_FOUND', uri: scoped.effectiveUri, message: error?.message ?? 'Not found' })}` }],
     }
   }
 }
 
-export async function handleDshFsMasterRequest(ctx, message) {
+export async function handleDshFsMasterRequest(ctx, message, options = {}) {
   const id = message?.id ?? null
   const method = message?.method
   if (method === 'initialize') {
@@ -269,8 +334,15 @@ export async function handleDshFsMasterRequest(ctx, message) {
   }
   if (method === 'tools/call') {
     const toolName = message?.params?.name
+    if (typeof toolName !== 'string' || !ALLOWED_DSH_FS_TOOLS.has(toolName)) {
+      return {
+        jsonrpc: '2.0',
+        id,
+        error: { code: -32602, message: `Unknown dsh_fs_master tool: ${String(toolName)}` },
+      }
+    }
     const toolArgs = message?.params?.arguments ?? {}
-    const result = await handleDshFsToolCall(ctx, toolName, toolArgs)
+    const result = await handleDshFsToolCall(ctx, toolName, toolArgs, options)
     return { jsonrpc: '2.0', id, result }
   }
   return {
@@ -342,8 +414,17 @@ export async function dispatchReverseMcpTunnel(hub, message, { token = '', serve
     return { status: 400, body: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid JSON-RPC request' } } }
   }
   const targetServer = typeof serverName === 'string' && serverName.trim() ? serverName.trim() : 'dsh_agents'
+  if (!Array.isArray(binding.servers) || !binding.servers.includes(targetServer)) {
+    return {
+      status: 403,
+      body: { jsonrpc: '2.0', id, error: { code: -32003, message: `Reverse MCP token is not authorized for server "${targetServer}"` } },
+    }
+  }
   if (targetServer === DSH_FS_MASTER_SERVER_NAME) {
-    const body = await handleDshFsMasterRequest(hub.ctx, message)
+    const body = await handleDshFsMasterRequest(hub.ctx, message, {
+      sessionId: binding.dshSessionId ?? '',
+      machineId: binding.machineId ?? '',
+    })
     return { status: body === null ? 202 : 200, body }
   }
   const caller = binding.dshSessionId ? (hub.ctx.agents?.get?.(binding.dshSessionId) ?? null) : null

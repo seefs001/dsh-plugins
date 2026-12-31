@@ -269,7 +269,7 @@ export async function judgeComboGrantAuthorization(ctx, {
       allowedBranch: allowedBranch || null,
       allowServiceRestart: allowServiceRestart === true,
       writePaths: Array.isArray(writePaths) ? writePaths.slice(0, 12) : null,
-      coordinatorClaimedReason: grantReason ? cleanSingleLine(redactWorkerInspectText(grantReason).text, 160) : null,
+      coordinatorClaimedReason: grantReason ? cleanSingleLine(redactWorkerInspectText(grantReason).text, 320) : null,
     },
   }
 

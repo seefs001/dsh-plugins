@@ -1,8 +1,11 @@
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, extname, isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
+import { getDshHomeDir } from './dsh-fs.js'
 import { readRemoteFilePreview, resolveDaemonRegistry } from './remote-daemon.js'
 import { OpError, normalizeCwd } from './state.js'
+
+const DSH_FS_URI_RE = /^dshfs:\/\/(fs|ro|run)(?:\/(.*))?$/u
 
 export function isWithinOrEqualDir(rootDir, targetPath) {
   const rel = relative(rootDir, targetPath)
@@ -38,6 +41,30 @@ export async function resolveLocalFile(rawPath, rawCwd, fallbackRoots = []) {
     throw new OpError('Valid file path is required', 'invalid_path', 400)
   }
   let expanded = rawPath.trim()
+  const dshMatch = DSH_FS_URI_RE.exec(expanded)
+  if (dshMatch) {
+    const [, area, rawRest = ''] = dshMatch
+    const segments = []
+    for (const part of rawRest.replace(/\\/gu, '/').split('/')) {
+      if (!part || part === '.') continue
+      if (part === '..') throw new OpError('File path escapes DSH-FS directory', 'forbidden_path', 403)
+      segments.push(part)
+    }
+    if (segments.length === 0) throw new OpError('Valid file path is required', 'invalid_path', 400)
+    const areaRoot = join(getDshHomeDir(), area)
+    const realTarget = await resolveRelativeWithinRoot(segments.join('/'), areaRoot)
+    let info
+    try {
+      info = await stat(realTarget)
+    } catch (error) {
+      if (error?.code === 'ENOENT') throw new OpError('File not found', 'not_found', 404)
+      throw new OpError(`Cannot stat file: ${error?.message ?? error}`, 'invalid_path', 400)
+    }
+    if (!info.isFile()) throw new OpError('Target is not a regular file', 'not_a_file', 400)
+    const fileName = basename(realTarget)
+    const ext = extname(fileName).toLowerCase()
+    return { realTarget, info, fileName, ext }
+  }
   if (expanded === '~') expanded = homedir()
   else if (expanded.startsWith('~/')) expanded = `${homedir()}${expanded.slice(1)}`
 

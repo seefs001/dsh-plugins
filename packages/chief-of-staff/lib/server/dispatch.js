@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { extractRecentOwnerMessages, judgeComboGrantAuthorization } from '../decision-model.js'
 import { setBoundedMap } from '../session-lifecycle.js'
 import {
@@ -128,8 +128,32 @@ export function registerCosDispatch(cosRt) {
     if (opts.acpModeId !== undefined && opts.acpModeId !== null && opts.acpModeId !== '' && (!explicitAcpModeId || String(opts.acpModeId).trim().length > MAX_ACP_MODE_LEN)) {
       throw new CosHttpError(`acpModeId must be a non-empty string of up to ${MAX_ACP_MODE_LEN} characters`, 400, 'invalid_acp_mode')
     }
-    const readPaths = dispatchPaths(opts.readPaths)
-    const writePaths = dispatchPaths(opts.writePaths)
+    const hasAbsPath = list => Array.isArray(list) && list.some(p => typeof p === 'string' && isAbsolute(p.trim()))
+    let pathBaseCwd = null
+    if (hasAbsPath(opts.readPaths) || hasAbsPath(opts.writePaths)) {
+      if (typeof opts.cwd === 'string' && opts.cwd.trim()) {
+        pathBaseCwd = opts.cwd.trim()
+      } else {
+        const pathBoardState = await tb.getState()
+        const pathProjects = pathBoardState.projects ?? []
+        const rawPathTaskRef = typeof opts.taskId === 'string' && opts.taskId.trim()
+          ? opts.taskId.trim()
+          : (typeof opts.task === 'string' && opts.task.trim() ? opts.task.trim() : '')
+        const matchedPathTask = rawPathTaskRef ? cosRt.resolveBoardTask(pathBoardState, rawPathTaskRef) : null
+        const pathProjectRef = opts.projectId ?? opts.project ?? targetDesk.defaultProjectId
+        const emptyPathMap = new Map()
+        const pathProject = matchedPathTask
+          ? pathProjects.find(p => p.id === matchedPathTask.task.projectId)
+          : pathProjectRef
+            ? resolveBoardProjectByRef(pathProjects, pathProjectRef)
+            : (pathProjects.find(p => p.id === DEFAULT_PROJECT_ID && taskBelongsToDesk(targetDesk, cosRt.registry, { projectId: p.id }, emptyPathMap))
+              ?? pathProjects.find(p => taskBelongsToDesk(targetDesk, cosRt.registry, { projectId: p.id }, emptyPathMap))
+              ?? pathProjects[0])
+        pathBaseCwd = pathProject?.cwd || targetDesk.cwd || null
+      }
+    }
+    const readPaths = dispatchPaths(opts.readPaths, { baseCwd: pathBaseCwd, fieldName: 'readPaths' })
+    const writePaths = dispatchPaths(opts.writePaths, { baseCwd: pathBaseCwd, fieldName: 'writePaths' })
     const parsedGrantTier = parseDispatchGrantTier(opts.grantTier)
     if (!parsedGrantTier.ok) throw new CosHttpError(parsedGrantTier.error, 400, 'invalid_grant_tier')
     const effectiveGrantTier = resolveEffectiveGrantTier({
@@ -139,7 +163,7 @@ export function registerCosDispatch(cosRt) {
     const isElevatedComboGrant = effectiveGrantTier === 'edit_commit' || effectiveGrantTier === 'edit_commit_push'
     const allowServiceRestart = opts.allowServiceRestart === true
     const allowCardReceipt = typeof opts.allowCardReceipt === 'boolean' ? opts.allowCardReceipt : undefined
-    const grantReason = cleanOptStr(opts.grantReason, 160) || null
+    const grantReason = cleanOptStr(opts.grantReason, 320) || null
     const allowedBranch = cleanOptStr(opts.allowedBranch, 128) || null
     if (allowedBranch && (!/^[A-Za-z0-9._/@-]+$/.test(allowedBranch) || allowedBranch.includes('..') || allowedBranch.startsWith('-'))) {
       throw new CosHttpError('allowedBranch contains invalid git branch characters', 400, 'invalid_allowed_branch')

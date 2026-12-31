@@ -242,6 +242,15 @@ export class PiLoadout {
     })
   }
 
+  hasStep(toolStep) {
+    return Boolean(toolStep && this.steps.has(toolStep))
+  }
+
+  capturedDeclared(name, toolStep) {
+    if (!toolStep) return undefined
+    return this.steps.get(toolStep)?.declared?.get(name)
+  }
+
   captureStep(scope, toolStep, modelSelection) {
     if (!toolStep || this.steps.has(toolStep) || this.disposed) return
     const agent = toolStep.agent ?? scope
@@ -251,7 +260,13 @@ export class PiLoadout {
     for (const tool of this.rawDefinitions(agent)) {
       if (this.enabled(tool.name, agent)) tools.set(tool.name, tool)
     }
-    this.steps.set(toolStep, { provider, editMode, tools, loaded: new Set(this.stateOf(agent).loaded) })
+    const declared = new Map()
+    if (Array.isArray(toolStep.declarations)) {
+      for (const entry of toolStep.declarations) {
+        if (entry?.name) declared.set(entry.name, entry)
+      }
+    }
+    this.steps.set(toolStep, { provider, editMode, tools, declared, loaded: new Set(this.stateOf(agent).loaded) })
   }
 
   editModeOf(scope, toolStep) {

@@ -851,9 +851,6 @@ export function registerCosWorkerControl(cosRt) {
         return { ...cur, defaultDeskId: nextDefault, desks: remaining }
       })
       const archived = await store.archiveDeskDir(existing.id)
-      if (existing.activeSessionId) {
-        await cosRt.syncDeskSessionPin(null, existing.activeSessionId)
-      }
       cosRt.cachedFullState = null
       cosRt.bumpRuntimeMetaRev()
       return { ok: true, deletedId: existing.id, archived, registry: cosRt.registry }

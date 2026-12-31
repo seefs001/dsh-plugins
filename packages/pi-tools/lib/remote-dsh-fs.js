@@ -1,5 +1,6 @@
+import { realpathSync } from 'node:fs'
 import { lstat, readdir, readFile } from 'node:fs/promises'
-import { isAbsolute, join, posix, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, posix, resolve } from 'node:path'
 import {
   canonicalizeNearest,
   expandTildePath,
@@ -91,7 +92,7 @@ export function isDshFsUriLike(rawPath) {
   return rawPath.startsWith('dshfs://') || rawPath.startsWith('/__dsh_hub__/')
 }
 
-export function parseDshFsUri(rawUri, { allowAreaRoot = false } = {}) {
+export function parseDshFsUri(rawUri, { allowAreaRoot = false, sessionId = '' } = {}) {
   if (typeof rawUri !== 'string' || !rawUri) {
     return { ok: false, code: 'DSH_FS_INVALID_URI', message: 'DSH-FS URI must be a non-empty string.' }
   }
@@ -128,19 +129,25 @@ export function parseDshFsUri(rawUri, { allowAreaRoot = false } = {}) {
       message: 'DSH-FS URI must address a concrete relative path.',
     }
   }
+  const normalizedSession = typeof sessionId === 'string' && sessionId.trim() ? safePathSegment(sessionId, '') : ''
+  if (area === 'run' && normalizedSession && clean.length > 0 && clean[0] !== 'scratch' && clean[0] !== 'view' && clean[0] !== normalizedSession) {
+    return {
+      ok: false,
+      code: 'DSH_FS_FORBIDDEN',
+      message: 'Cross-session DSH-FS access is not permitted.',
+    }
+  }
   const relativePath = clean.join('/')
-  const isRunView = area === 'run' && (
-    clean[0] === 'view'
-    || (clean.length >= 2 && clean[1] === 'view')
-    || (clean.length === 1 && clean[0] !== 'scratch')
-    || (clean.length >= 2 && clean[0] !== 'scratch' && clean[1] !== 'scratch')
+  const isRunWritable = area === 'run' && (
+    clean[0] === 'scratch'
+    || (clean.length >= 2 && clean[0] !== 'view' && clean[1] === 'scratch')
   )
   return {
     ok: true,
     area,
     relativePath,
     segments: clean,
-    writable: area !== 'ro' && !isRunView,
+    writable: area === 'fs' || isRunWritable,
     normalizedUri: relativePath ? `dshfs://${area}/${relativePath}` : `dshfs://${area}/`,
   }
 }
@@ -500,20 +507,62 @@ export function policyDenialToEnvelope(decision, policy, fallbackPath) {
   }
 }
 
-export function resolveHubPathForDshFs(parsed, sessionId = '', dshHome = getDshHomeDir()) {
-  const areaRoot = join(dshHome, parsed.area)
-  let rel = parsed.relativePath
-  if (parsed.area === 'run' && rel) {
-    const parts = rel.split('/')
-    if ((parts[0] === 'scratch' || parts[0] === 'view') && sessionId) {
-      rel = `${safePathSegment(sessionId)}/${rel}`
+function canonicalizeNearestSync(candidate) {
+  if (hasNulByte(candidate)) throw new Error('Invalid path containing NUL byte')
+  const abs = resolve(candidate)
+  const trailing = []
+  let cursor = abs
+  for (;;) {
+    try {
+      const real = realpathSync(cursor)
+      return trailing.length === 0 ? real : join(real, ...trailing.toReversed())
+    } catch {
+      const parent = dirname(cursor)
+      if (parent === cursor) return abs
+      trailing.push(basename(cursor))
+      cursor = parent
     }
   }
-  const target = rel ? resolve(areaRoot, rel) : resolve(areaRoot)
-  if (!isWithinDir(areaRoot, target)) {
-    throw new Error(`DSH-FS path escapes area root: ${parsed.normalizedUri}`)
+}
+
+function validateRunSessionScope(parsed, sessionId) {
+  if (parsed.area !== 'run') return { ok: true, safeSession: '' }
+  const safeSession = typeof sessionId === 'string' && sessionId.trim() ? safePathSegment(sessionId, '') : ''
+  const parts = parsed.relativePath ? parsed.relativePath.split('/').filter(Boolean) : []
+  if (!safeSession) {
+    return { ok: false, message: `Session scope is required for dshfs://run/ access: ${parsed.normalizedUri}` }
   }
-  return { areaRoot, target }
+  if (parts.length > 0 && parts[0] !== 'scratch' && parts[0] !== 'view' && parts[0] !== safeSession) {
+    return { ok: false, message: `Cross-session DSH-FS access denied: ${parsed.normalizedUri}` }
+  }
+  return { ok: true, safeSession }
+}
+
+export function resolveHubPathForDshFs(parsed, sessionId = '', dshHome = getDshHomeDir()) {
+  const areaRoot = join(dshHome, parsed.area)
+  let effectiveRoot = areaRoot
+  let rel = parsed.relativePath
+  if (parsed.area === 'run') {
+    const scopeCheck = validateRunSessionScope(parsed, sessionId)
+    if (!scopeCheck.ok) {
+      throw Object.assign(new Error(scopeCheck.message), { code: 'DSH_FS_FORBIDDEN' })
+    }
+    const safeSession = scopeCheck.safeSession
+    effectiveRoot = join(areaRoot, safeSession)
+    if (rel) {
+      const parts = rel.split('/').filter(Boolean)
+      rel = parts[0] === 'scratch' || parts[0] === 'view' ? parts.join('/') : parts.slice(1).join('/')
+    }
+  }
+  const target = rel ? resolve(effectiveRoot, rel) : resolve(effectiveRoot)
+  const canonicalRoot = canonicalizeNearestSync(effectiveRoot)
+  const canonicalTarget = canonicalizeNearestSync(target)
+  if (!isWithinDir(canonicalRoot, canonicalTarget)) {
+    throw Object.assign(new Error(`DSH-FS path escapes area root: ${parsed.normalizedUri}`), {
+      code: 'DSH_FS_FORBIDDEN',
+    })
+  }
+  return { areaRoot: canonicalRoot, target: canonicalTarget }
 }
 
 function getMachineIdFromExec(exec, remoteInfo) {
@@ -530,6 +579,13 @@ export async function readViaCoreDshFs(ctx, parsed, { exec, remoteInfo, offset, 
   const sessionId = exec?.agent?.session?.id ?? ''
   const machineId = getMachineIdFromExec(exec, remoteInfo)
   const uri = parsed.normalizedUri
+
+  if (parsed.area === 'run') {
+    const scopeCheck = validateRunSessionScope(parsed, sessionId)
+    if (!scopeCheck.ok) {
+      throw new Error(formatValidationError({ code: 'DSH_FS_FORBIDDEN', path: uri, hint: scopeCheck.message }))
+    }
+  }
 
   if (dshFs) {
     if (typeof dshFs.handleRemoteRequest === 'function') {
@@ -640,6 +696,34 @@ export async function writeViaCoreDshFs(ctx, parsed, text, { exec, remoteInfo, b
   const sessionId = exec?.agent?.session?.id ?? ''
   const machineId = getMachineIdFromExec(exec, remoteInfo)
 
+  if (parsed.area === 'run') {
+    const scopeCheck = validateRunSessionScope(parsed, sessionId)
+    if (!scopeCheck.ok) {
+      return {
+        committedFile: null,
+        commitReceipt: null,
+        interceptedError: {
+          code: 'DSH_FS_FORBIDDEN',
+          path: uri,
+          hint: scopeCheck.message,
+        },
+      }
+    }
+  }
+
+  const bus = getDshFsBus()
+  const { areaRoot, target } = resolveHubPathForDshFs(parsed, sessionId)
+  const canonicalArea = await canonicalizeNearest(areaRoot)
+  const canonicalPath = await canonicalizeNearest(target)
+  if (!isWithinDir(canonicalArea, canonicalPath)) {
+    return {
+      committedFile: null,
+      commitReceipt: null,
+      interceptedError: { code: 'DSH_FS_FORBIDDEN', path: uri, hint: 'Path escapes DSH-FS area root.' },
+    }
+  }
+  const hasBusMount = typeof bus.resolveHandler === 'function' && Boolean(bus.resolveHandler(canonicalPath) ?? bus.resolveHandler(target))
+
   if (dshFs) {
     if (typeof dshFs.validateWrite === 'function') {
       const validation = await dshFs.validateWrite(uri, text, expectedRev)
@@ -657,7 +741,7 @@ export async function writeViaCoreDshFs(ctx, parsed, text, { exec, remoteInfo, b
         }
       }
     }
-    if (typeof dshFs.writeFile === 'function') {
+    if (!hasBusMount && typeof dshFs.writeFile === 'function') {
       const writeRes = await dshFs.writeFile(uri, text, { expectedRev, sessionId, machineId })
       if (writeRes && writeRes.ok === false) {
         return {
@@ -673,13 +757,14 @@ export async function writeViaCoreDshFs(ctx, parsed, text, { exec, remoteInfo, b
         }
       }
       const rev = writeRes?.committedRev ?? writeRes?.rev
+      const reportPath = remoteInfo ? uri : canonicalPath
       return {
-        committedFile: { path: uri, text, normalized: false },
-        commitReceipt: rev !== undefined ? { canonicalPath: uri, rev } : { canonicalPath: uri },
+        committedFile: { path: reportPath, text, normalized: false },
+        commitReceipt: rev !== undefined ? { canonicalPath: reportPath, rev } : { canonicalPath: reportPath },
         interceptedError: null,
       }
     }
-    if (typeof dshFs.handleRemoteRequest === 'function') {
+    if (!hasBusMount && typeof dshFs.handleRemoteRequest === 'function') {
       const writeRes = await dshFs.handleRemoteRequest(machineId, sessionId, {
         method: 'dshfs.write',
         uri,
@@ -702,34 +787,25 @@ export async function writeViaCoreDshFs(ctx, parsed, text, { exec, remoteInfo, b
       }
       const committedUri = writeRes?.uri ?? uri
       const rev = writeRes?.committedRev
+      const reportPath = remoteInfo ? committedUri : canonicalPath
       return {
-        committedFile: { path: committedUri, text, normalized: false },
-        commitReceipt: rev !== undefined ? { canonicalPath: committedUri, rev } : { canonicalPath: committedUri },
+        committedFile: { path: reportPath, text, normalized: false },
+        commitReceipt: rev !== undefined ? { canonicalPath: reportPath, rev } : { canonicalPath: reportPath },
         interceptedError: null,
       }
     }
-    if (typeof dshFs.commitWrite === 'function') {
+    if (!hasBusMount && typeof dshFs.commitWrite === 'function') {
       const committed = await dshFs.commitWrite(uri, text, expectedRev)
       const rev = committed?.committedRev
+      const reportPath = remoteInfo ? uri : canonicalPath
       return {
-        committedFile: { path: uri, text, normalized: false },
-        commitReceipt: rev !== undefined ? { canonicalPath: uri, rev } : { canonicalPath: uri },
+        committedFile: { path: reportPath, text, normalized: false },
+        commitReceipt: rev !== undefined ? { canonicalPath: reportPath, rev } : { canonicalPath: reportPath },
         interceptedError: null,
       }
     }
   }
 
-  const bus = getDshFsBus()
-  const { areaRoot, target } = resolveHubPathForDshFs(parsed, sessionId)
-  const canonicalArea = await canonicalizeNearest(areaRoot)
-  const canonicalPath = await canonicalizeNearest(target)
-  if (!isWithinDir(canonicalArea, canonicalPath)) {
-    return {
-      committedFile: null,
-      commitReceipt: null,
-      interceptedError: { code: 'DSH_FS_FORBIDDEN', path: uri, hint: 'Path escapes DSH-FS area root.' },
-    }
-  }
   const validation = await bus.validateWrite({
     path: target,
     canonicalPath,
@@ -773,23 +849,36 @@ export async function writeViaCoreDshFs(ctx, parsed, text, { exec, remoteInfo, b
     }
   }
   const extra = { ...validation?.receipt, ...committed?.receipt }
+  const reportPath = remoteInfo ? uri : finalPath
   return {
-    committedFile: { path: uri, text: finalText, normalized: text !== finalText },
-    commitReceipt: { canonicalPath: uri, ...extra },
+    committedFile: { path: reportPath, text: finalText, normalized: text !== finalText },
+    commitReceipt: { canonicalPath: reportPath, ...extra },
     interceptedError: null,
   }
 }
 
-export async function executeDshFsReadTool(ctx, input, { exec, remoteInfo }) {
+function resolveDshFsToolParsed(rawPath, { parsed, remoteInfo } = {}) {
+  if (parsed && typeof parsed === 'object') return parsed
+  const target = resolveDshFsTarget(rawPath, '', {
+    remoteHome: remoteInfo?.home,
+    allowAreaRoot: true,
+  })
+  if (target.isDshFs && target.parsed) return target.parsed
+  return parseDshFsUri(rawPath, { allowAreaRoot: true })
+}
+
+export async function executeDshFsReadTool(ctx, input, { exec, remoteInfo, parsed: providedParsed } = {}) {
   const rawInput = typeof input.path === 'string' ? input.path : ''
   const selectorParsed = parseReadSelector(rawInput)
   const baseUri = selectorParsed.selector.kind !== 'none' ? selectorParsed.basePath : rawInput
-  const parsed = parseDshFsUri(baseUri, { allowAreaRoot: true })
+  const parsed = resolveDshFsToolParsed(baseUri, {
+    parsed: selectorParsed.selector.kind === 'none' ? providedParsed : undefined,
+    remoteInfo,
+  })
   if (!parsed.ok) {
     return {
       isError: true,
       content: [{ type: 'text', text: formatValidationError({ code: parsed.code, path: rawInput, hint: parsed.message }) }],
-      structuredContent: { ok: false, code: parsed.code, path: rawInput, hint: parsed.message },
     }
   }
   const data = await readViaCoreDshFs(ctx, parsed, {
@@ -798,25 +887,33 @@ export async function executeDshFsReadTool(ctx, input, { exec, remoteInfo }) {
     offset: input.offset,
     limit: input.limit,
   })
+  let resolvedPath = parsed.normalizedUri
+  if (!remoteInfo) {
+    try {
+      resolvedPath = resolveHubPathForDshFs(parsed, exec?.agent?.session?.id ?? '').target
+    } catch {}
+  }
   if (data.kind === 'directory') {
-    const listed = formatDirectoryRead(rawInput, parsed.normalizedUri, data.entries)
+    const listed = formatDirectoryRead(rawInput, resolvedPath, data.entries)
     return {
       content: listed.content,
       details: undefined,
       meta: listed.meta,
       structuredContent: listed.content[0].text,
+      resolvedPath,
     }
   }
   const buffer = Buffer.from(data.content, 'utf8')
   if (selectorParsed.selector.kind !== 'none') {
-    const applied = applyReadSelector(buffer, selectorParsed.selector, parsed.normalizedUri)
+    const applied = applyReadSelector(buffer, selectorParsed.selector, resolvedPath)
     if (applied.isError) return applied
     return {
       content: applied.content,
       details: applied.truncation ? { truncation: applied.truncation } : undefined,
       structuredContent: applied.content[0]?.text ?? '',
-      selectorTarget: { path: parsed.normalizedUri, displayPath: baseUri, firstLine: applied.firstLine ?? 1 },
+      selectorTarget: { path: resolvedPath, displayPath: baseUri, firstLine: applied.firstLine ?? 1 },
       readBuffer: buffer,
+      resolvedPath,
     }
   }
   const startLine = Number.isInteger(input.offset) && input.offset >= 1 ? input.offset - 1 : 0
@@ -846,17 +943,17 @@ export async function executeDshFsReadTool(ctx, input, { exec, remoteInfo }) {
     details,
     structuredContent: outputText,
     readBuffer: buffer,
+    resolvedPath,
   }
 }
 
-export async function executeDshFsListTool(ctx, input, { exec, remoteInfo }) {
+export async function executeDshFsListTool(ctx, input, { exec, remoteInfo, parsed: providedParsed } = {}) {
   const rawInput = typeof input.path === 'string' ? input.path : ''
-  const parsed = parseDshFsUri(rawInput, { allowAreaRoot: true })
+  const parsed = resolveDshFsToolParsed(rawInput, { parsed: providedParsed, remoteInfo })
   if (!parsed.ok) {
     return {
       isError: true,
       content: [{ type: 'text', text: formatValidationError({ code: parsed.code, path: rawInput, hint: parsed.message }) }],
-      structuredContent: { ok: false, code: parsed.code, path: rawInput, hint: parsed.message },
     }
   }
   const data = await readViaCoreDshFs(ctx, parsed, { exec, remoteInfo })
@@ -877,12 +974,175 @@ export async function executeDshFsListTool(ctx, input, { exec, remoteInfo }) {
   }
 }
 
-const BASH_WRITE_OP_RE = /(?:^|[;&|]\s*|\s)(?:rm|rmdir|unlink|mv|cp|tee|truncate|touch|mkdir|chmod|chown|install|dd)\b|(?:^|[^0-9])>>?(?!&)|\bsed\s+(?:-[A-Za-z]*i|--in-place)\b|\bperl\s+-[A-Za-z]*i\b/u
+const BASH_WRITE_OP_RE = /(?:^|[;&|(\n]\s*|\s)(?:rm|rmdir|unlink|mv|cp|tee|truncate|touch|mkdir|chmod|chown|install|dd)\b|(?<![=->])(?:[0-9]+|&)?(?:>>|>(?!>)\|?)(?!&)(?!\s*\/dev\/null(?:[\s;&|)]|$))|\bsed\s+(?:-[A-Za-z]*i|--in-place)\b|\bperl\s+-[A-Za-z]*i\b/u
+const BASH_SUBSHELL_C_RE = /(?:^|[;&|(\n\s])(?:\/[^\s"'=]*\/)?(?:sh|bash|zsh|dash|ksh)\s+(?:-[A-Za-z]*c|--command)\s+/gu
 const BASH_RO_TARGET_RE = /dshfs:\/\/ro(?:\/|\b)|\/__dsh_hub__\/ro(?:\/|\b)|(?:^|[\s"'=])(?:~|\/[^\s"'=]*)\/\.dsh\/ro(?:\/|[\s"';&|]|$)|(?:^|[\s"'=])(?:~|\/[^\s"'=]*)\/\.dsh\/run\/[^/\s"'=]+\/view(?:\/|[\s"';&|]|$)|(?:^|[\s"'=/])(?:_SCHEMA\.md|[^\s"'=/]+\.error\.json|[^\s"'=/]+\.conflict\.md)(?:[\s"';&|]|$)/u
+
+function stripShellQuotedAndHeredocs(command) {
+  let out = ''
+  let i = 0
+  const n = command.length
+  const pendingHeredocs = []
+  let inSingle = false
+  let inDouble = false
+  while (i < n) {
+    const ch = command[i]
+    if (!inSingle && !inDouble && ch === '\n') {
+      out += '\n'
+      i += 1
+      while (pendingHeredocs.length > 0 && i < n) {
+        const delim = pendingHeredocs.shift()
+        while (i < n) {
+          const lineEnd = command.indexOf('\n', i)
+          const nextIdx = lineEnd === -1 ? n : lineEnd + 1
+          const line = command.slice(i, lineEnd === -1 ? n : lineEnd).replace(/^\t+/u, '')
+          i = nextIdx
+          if (line === delim) break
+        }
+      }
+      continue
+    }
+    if (inSingle) {
+      if (ch === "'") {
+        inSingle = false
+        out += "'"
+      }
+      i += 1
+      continue
+    }
+    if (inDouble) {
+      if (ch === '\\' && i + 1 < n) {
+        i += 2
+        continue
+      }
+      if (ch === '"') {
+        inDouble = false
+        out += '"'
+      }
+      i += 1
+      continue
+    }
+    if (ch === '\\' && i + 1 < n) {
+      out += ' '
+      i += 2
+      continue
+    }
+    if (ch === "'") {
+      inSingle = true
+      out += "'"
+      i += 1
+      continue
+    }
+    if (ch === '"') {
+      inDouble = true
+      out += '"'
+      i += 1
+      continue
+    }
+    if (ch === '<' && command[i + 1] === '<' && command[i + 2] !== '<') {
+      const stripTabs = command[i + 2] === '-'
+      let j = i + (stripTabs ? 3 : 2)
+      while (j < n && (command[j] === ' ' || command[j] === '\t')) j += 1
+      let delim = ''
+      if (j < n && (command[j] === "'" || command[j] === '"')) {
+        const q = command[j]
+        j += 1
+        const start = j
+        while (j < n && command[j] !== q && command[j] !== '\n') j += 1
+        delim = command.slice(start, j)
+        if (j < n && command[j] === q) j += 1
+      } else {
+        const start = j
+        while (j < n && !/[\s;&|<>()]/u.test(command[j])) j += 1
+        delim = command.slice(start, j).replaceAll('\\', '')
+      }
+      if (delim) pendingHeredocs.push(delim)
+      out += '<< '
+      i = j
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out
+}
+
+function extractSubshellCommandStrings(command) {
+  const results = []
+  const n = command.length
+  let i = 0
+  let inSingle = false
+  let inDouble = false
+  let unquotedPrefix = ''
+  while (i < n) {
+    const ch = command[i]
+    if (inSingle) {
+      if (ch === "'") inSingle = false
+      i += 1
+      continue
+    }
+    if (inDouble) {
+      if (ch === '\\' && i + 1 < n) {
+        i += 2
+        continue
+      }
+      if (ch === '"') inDouble = false
+      i += 1
+      continue
+    }
+    if (ch === '\\' && i + 1 < n) {
+      unquotedPrefix += ' '
+      i += 2
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      const q = ch
+      let j = i + 1
+      let inner = ''
+      while (j < n) {
+        const c = command[j]
+        if (q === '"' && c === '\\' && j + 1 < n) {
+          inner += command[j + 1]
+          j += 2
+          continue
+        }
+        if (c === q) break
+        inner += c
+        j += 1
+      }
+      BASH_SUBSHELL_C_RE.lastIndex = 0
+      let matched = false
+      for (const m of unquotedPrefix.matchAll(BASH_SUBSHELL_C_RE)) {
+        if (m.index + m[0].length === unquotedPrefix.length) {
+          matched = true
+          break
+        }
+      }
+      if (matched && inner.trim()) results.push(inner)
+      unquotedPrefix += q + q
+      i = j < n ? j + 1 : n
+      continue
+    }
+    unquotedPrefix += ch
+    i += 1
+  }
+  return results
+}
+
+function hasBashWriteOperation(command, depth = 0) {
+  const stripped = stripShellQuotedAndHeredocs(command)
+  if (BASH_WRITE_OP_RE.test(stripped)) return true
+  if (depth >= 2) return false
+  for (const inner of extractSubshellCommandStrings(command)) {
+    if (hasBashWriteOperation(inner, depth + 1)) return true
+  }
+  return false
+}
 
 export function checkBashDshFsAndPolicy(command, ctx, exec, cwd = '') {
   if (typeof command !== 'string' || !command.trim()) return null
-  if (BASH_RO_TARGET_RE.test(command) && BASH_WRITE_OP_RE.test(command)) {
+  const hasWrite = hasBashWriteOperation(command)
+  if (BASH_RO_TARGET_RE.test(command) && hasWrite) {
     return {
       code: 'DSH_FS_READ_ONLY',
       path: 'dshfs://ro',
@@ -890,7 +1150,7 @@ export function checkBashDshFsAndPolicy(command, ctx, exec, cwd = '') {
     }
   }
   const policy = resolveExecutionPolicy(ctx, exec, cwd)
-  if (policy?.grantTier === 'read_only' && BASH_WRITE_OP_RE.test(command)) {
+  if (policy?.grantTier === 'read_only' && hasWrite) {
     return {
       code: 'POLICY_DENIED',
       reason: 'read_only_grant',

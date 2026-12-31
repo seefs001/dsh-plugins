@@ -5,243 +5,112 @@ window.__ModuleLoader__.load({
     const {
       Button,
       Menu, StateDot, Toast, Tooltip, writeClipboard,
-      IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular,
+      IconCheckOutlineRegular, IconChevronRightOutlineRegular,
       IconChevronUpOutlineRegular, IconClockOutlineRegular, IconCloseOutlineRegular,
       IconCopyOutlineRegular, IconFolderOpenOutlineRegular,
-      IconPauseOutlineRegular, IconPlayOutlineRegular,
-      IconRightUpOutlineRegular, IconSparkleRegular,
-      IconWarningTriangleOutlineRegular,
+      IconPauseOutlineRegular, IconPinFillRegular, IconPinOutlineRegular,
+      IconPlayOutlineRegular, IconPlusOutlineRegular, IconRightUpOutlineRegular,
+      IconSettingsOutlineRegular, IconSparkleRegular, IconWarningTriangleOutlineRegular,
     } = require('@deepseek-ai/dsh-client-ui-primitives')
     const h = React.createElement
     const NS = 'chief-of-staff'
     const PANEL_ID = 'chief-of-staff'
+    const PINNED_DESKS_KEY = 'dsh-cos:sidebar-pinned-desks'
+    const SIDEBAR_DESK_LIMIT = 3
+    const EMPTY_SB_SESS = Object.freeze({ currentDeskId: '', runningKey: '' })
     const MAX_JUMP_ORIGINS = 100
     const POLL_MS = 30000
     const PANEL_POLL_MS = 10000
     const WAKE_THROTTLE_MS = 1000
     const TOAST_FADE_MS = 1000
     const TOAST_TTL_BUFFER_MS = 150
+    const prefStore = () => globalThis.__DSH_CLIENT_PREFS_API__ ?? (typeof localStorage !== 'undefined' ? localStorage : null)
+    const readPinnedDesks = () => {
+      try {
+        const parsed = JSON.parse(prefStore()?.getItem?.(PINNED_DESKS_KEY) || '[]')
+        if (!Array.isArray(parsed)) return []
+        const seen = new Set()
+        const out = []
+        for (const id of parsed) {
+          if (typeof id === 'string' && id && !seen.has(id)) { seen.add(id); out.push(id) }
+        }
+        return out
+      } catch { return [] }
+    }
+    const writePinnedDesks = ids => { try { prefStore()?.setItem?.(PINNED_DESKS_KEY, JSON.stringify(ids)) } catch {} }
+    const deskInitial = name => {
+      const ch = Array.from(typeof name === 'string' ? name.trim() : '')[0] || ''
+      return /^[a-z]$/i.test(ch) ? ch.toUpperCase() : ch
+    }
 
     const COPY = {
       en: {
-        panel: 'Chief of Staff',
-        radar: 'Desk Radar',
-        attn: 'Needs Attention',
-        run: 'Running',
-        idle: 'Not Started',
-        ready: 'Awaiting Review',
-        retQ: 'Retro Queue',
-        due: 'Due Routines',
-        settled: 'Recently Closed',
-        wiki: 'Desk Wiki',
-        adoptLbl: 'Adopt',
-        adoptTitle: 'Adopt this conversation into a desk',
-        adoptOk: 'Adopted into "{name}".',
-        shift: 'New Shift',
-        board: 'Task Board',
-        desk: 'Desk Overview & Settings',
-        newD: 'New Desk',
-        delOk: 'Confirm Delete',
-        pause: 'Pause Duty',
-        resume: 'Resume Duty',
-        paused: 'Paused',
-        more: 'More actions',
-        take: 'Use this chat as "{name}"',
-        takeD: 'Attach desk radar, Wiki, and task dispatch to this chat',
-        shCmd: 'Start fresh shift for "{name}"',
-        shCmdD: 'Rotate to a clean chat and hand over active workers',
-        opCmd: 'Jump to "{name}" chat',
-        opCmdD: 'Switch to this desk active chat',
-        syCmd: 'Send updates to "{name}"',
-        syCmdD: 'Send unread updates to this desk chat',
-        createdOnly: 'Task created, but could not start',
-        alreadyAt: 'Already in {stage}',
-        dkSy: 'Send to Desk',
-        dkDmI: 'Dismiss update',
-        rRun: 'Run Retro',
-        rTag: 'Retro',
-        idleD: 'No session started',
-        cadD: 'Every {n}d',
-        stRd: 'Ready for review',
-        stFn: 'Needs checking',
-        sg_todo: 'Todo',
-        sg_prog: 'In Progress',
-        sg_wait: 'Needs Me',
-        sg_rev: 'Review',
-        sg_done: 'Done',
-        sg_canc: 'Cancelled',
-        rr_error: 'After error',
-        rr_interrupted: 'After interrupt',
-        rr_stale_spec_block: 'Stale spec',
-        rr_high_turns: 'Long session',
-        rr_sample_1_in_5: 'Sampled retro',
-        rr_owner_handoff: 'Handed to desk',
-        rr_manual: 'Manual retro',
-
-        rs_approval: 'Waiting approval',
-        rs_question: 'Waiting reply',
-        rs_plan_review: 'Plan review',
-        rs_error: 'Run error',
-        rs_interrupted: 'Interrupted',
-        rs_blocked: 'Blocked',
-        rs_max_tokens: 'Token limit',
-        kd_needs_attention: 'Needs attention',
-        kd_turn_ready: 'Turn finished',
-        kd_retro_candidate: 'Retro ready',
-        kd_routine_due: 'Routine due',
-        kd_desk_mail: 'Desk Mail',
-        tmNow: 'just now',
-        tmM: '{n}m ago',
-        tmH: '{n}h ago',
-        tmD: '{n}d ago',
+        panel: 'Chief of Staff', radar: 'Desk Radar', attn: 'Needs Attention', run: 'Running', idle: 'Not Started',
+        ready: 'Awaiting Review', retQ: 'Retro Queue', due: 'Due Routines', settled: 'Recently Closed', wiki: 'Desk Wiki',
+        adoptLbl: 'Adopt', adoptTitle: 'Adopt this conversation into a desk', adoptOk: 'Adopted into "{name}".',
+        shift: 'New Shift', board: 'Task Board', desk: 'Desk Overview & Settings', newD: 'New Desk', delOk: 'Confirm Delete',
+        pause: 'Pause Duty', resume: 'Resume Duty', paused: 'Paused', more: 'More actions',
+        take: 'Use this chat as "{name}"', takeD: 'Attach desk radar, Wiki, and task dispatch to this chat',
+        shCmd: 'Start fresh shift for "{name}"', shCmdD: 'Rotate to a clean chat and hand over active workers',
+        opCmd: 'Jump to "{name}" chat', opCmdD: 'Switch to this desk active chat',
+        syCmd: 'Send updates to "{name}"', syCmdD: 'Send unread updates to this desk chat',
+        createdOnly: 'Task created, but could not start', alreadyAt: 'Already in {stage}',
+        dkSy: 'Send to Desk', dkDmI: 'Dismiss update', rRun: 'Run Retro', rTag: 'Retro',
+        idleD: 'No session started', cadD: 'Every {n}d', stRd: 'Ready for review', stFn: 'Needs checking',
+        sg_todo: 'Todo', sg_prog: 'In Progress', sg_wait: 'Needs Me', sg_rev: 'Review', sg_done: 'Done', sg_canc: 'Cancelled',
+        rr_error: 'After error', rr_interrupted: 'After interrupt', rr_stale_spec_block: 'Stale spec', rr_high_turns: 'Long session',
+        rr_sample_1_in_5: 'Sampled retro', rr_owner_handoff: 'Handed to desk', rr_manual: 'Manual retro',
+        rs_approval: 'Waiting approval', rs_question: 'Waiting reply', rs_plan_review: 'Plan review',
+        rs_error: 'Run error', rs_interrupted: 'Interrupted', rs_blocked: 'Blocked', rs_max_tokens: 'Token limit',
+        kd_needs_attention: 'Needs attention', kd_turn_ready: 'Turn finished', kd_retro_candidate: 'Retro ready',
+        kd_routine_due: 'Routine due', kd_desk_mail: 'Desk Mail',
+        tmNow: 'just now', tmM: '{n}m ago', tmH: '{n}h ago', tmD: '{n}d ago',
         sub: 'Isolated context, Wiki, and task dispatch per domain.',
-
-
-        wt_default: 'Primary',
-        wt_fast: 'Fast',
-        wt_custom: 'Custom',
-        opWrk: 'Open session',
-        opBd: 'Open in Task Board',
-        openArtifact: 'Open Artifact',
-        artifactUnavailable: 'Enable Artifacts to open this item.',
-
-        cancel: 'Cancel',
-        loading: 'Loading…',
-        retryLoad: 'Retry',
-        okTak: 'Bound chat to "{name}".',
-        okSh: 'Started fresh shift for "{name}".',
-        okSy: 'Sent updates to "{name}".',
-        okDm: 'Marked updates as read.',
-        okRt: 'Queued retro audit.',
-        okRDm: 'Dismissed retro item.',
-        okPs: 'Desk paused.',
-        okRs: 'Desk resumed.',
-        err: 'Failed: {msg}',
-        alTip: '{n} item(s) need attention',
-        unTip: '{n} unread update(s)',
-        rowTag: 'CoS',
-        rowHdAct: 'Chief of Staff · {name} (Active Shift)',
-        rowHdHis: 'Chief of Staff · {name} (Past Shift)',
-        hvRun: '{n} running',
-        hvBlk: '{n} blocked',
-        hvIdle: 'Idle',
-        sbSec: 'Chief of Staff',
-        sbGo: 'Open active Chief of Staff chat: {name}',
-        sbAl: '{n} alerts',
-        sbTgl: 'Toggle Chief of Staff desks',
-        rfGen: 'Generating receipt…',
-        rfLd: 'Worker receipt',
-        dcLd: 'Dispatch context',
+        wt_default: 'Primary', wt_fast: 'Fast', wt_custom: 'Custom',
+        opWrk: 'Open session', opBd: 'Open in Task Board', openArtifact: 'Open Artifact', artifactUnavailable: 'Enable Artifacts to open this item.',
+        cancel: 'Cancel', loading: 'Loading…', retryLoad: 'Retry',
+        okTak: 'Bound chat to "{name}".', okSh: 'Started fresh shift for "{name}".', okSy: 'Sent updates to "{name}".',
+        okDm: 'Marked updates as read.', okRt: 'Queued retro audit.', okRDm: 'Dismissed retro item.', okPs: 'Desk paused.', okRs: 'Desk resumed.',
+        err: 'Failed: {msg}', alTip: '{n} item(s) need attention', unTip: '{n} unread update(s)',
+        rowTag: 'CoS', rowHdAct: 'Chief of Staff · {name} (Active Shift)', rowHdHis: 'Chief of Staff · {name} (Past Shift)',
+        hvRun: '{n} running', hvBlk: '{n} blocked', hvIdle: 'Idle',
+        sbSec: 'Chief of Staff', sbGo: 'Open desk chat: {name}', sbPin: 'Pin desk', sbUnpin: 'Unpin desk',
+        sbExp: 'Show more', sbCol: 'Show less', sbManage: 'Manage desks',
+        rfGen: 'Generating receipt…', rfLd: 'Worker receipt', dcLd: 'Dispatch context',
       },
       zh: {
-        panel: '总控 AI',
-        radar: '席位态势',
-        attn: '待我处理',
-        run: '执行中',
-        idle: '未启动会话',
-        ready: '待验收',
-        retQ: '待复盘',
-        due: '到期巡检',
-        settled: '近期已完成',
-        wiki: '席位 Wiki',
-        adoptLbl: '归入总控',
-        adoptTitle: '将当前会话纳管到总控席位',
-        adoptOk: '已归入「{name}」。',
-        shift: '换班',
-        board: '任务看板',
-        desk: '总控面板与设置',
-        newD: '新建席位',
-        delOk: '确认删除',
-        pause: '暂停值班',
-        resume: '恢复值班',
-        paused: '已暂停',
-        more: '更多操作',
-        take: '将当前对话设为「{name}」总控',
-        takeD: '接入席位态势、独立 Wiki 与任务派发',
-        shCmd: '为「{name}」一键换班',
-        shCmdD: '开启干净会话并交接全部在途任务',
-        opCmd: '跳转到「{name}」总控对话',
-        opCmdD: '直达该席位正在值班的总控会话',
-        syCmd: '将「{name}」未读动态发给总控',
-        syCmdD: '把待读动态发给总控汇总并清空提醒',
-        createdOnly: '任务已创建，启动失败',
-        alreadyAt: '已在「{stage}」',
-        dkSy: '发给总控',
-        dkDmI: '忽略此动态',
-        rRun: '发起复盘',
-        rTag: '待复盘',
-        idleD: '尚未启动会话',
-        cadD: '每 {n} 天',
-        stRd: '可验收',
-        stFn: '待核实',
-        sg_todo: '待办',
-        sg_prog: '进行中',
-        sg_wait: '待我处理',
-        sg_rev: '待验收',
-        sg_done: '已完成',
-        sg_canc: '已取消',
-        rr_error: '出错复盘',
-        rr_interrupted: '中断复盘',
-        rr_stale_spec_block: '规格阻塞',
-        rr_high_turns: '长对话复盘',
-        rr_sample_1_in_5: '抽样复盘',
-        rr_owner_handoff: '交由总控处理',
-        rr_manual: '手动复盘',
-
-        rs_approval: '等待审批',
-        rs_question: '等待回复',
-        rs_plan_review: '等待确认方案',
-        rs_error: '执行出错',
-        rs_interrupted: '已中断',
-        rs_blocked: '已阻塞',
-        rs_max_tokens: '达到上下文上限',
-        kd_needs_attention: '待处理',
-        kd_turn_ready: '已完成本轮',
-        kd_retro_candidate: '待复盘',
-        kd_routine_due: '到期巡检',
-        kd_desk_mail: '跨席位消息',
-        tmNow: '刚刚',
-        tmM: '{n} 分钟前',
-        tmH: '{n} 小时前',
-        tmD: '{n} 天前',
+        panel: '总控 AI', radar: '席位态势', attn: '待我处理', run: '执行中', idle: '未启动会话',
+        ready: '待验收', retQ: '待复盘', due: '到期巡检', settled: '近期已完成', wiki: '席位 Wiki',
+        adoptLbl: '归入总控', adoptTitle: '将当前会话纳管到总控席位', adoptOk: '已归入「{name}」。',
+        shift: '换班', board: '任务看板', desk: '总控面板与设置', newD: '新建席位', delOk: '确认删除',
+        pause: '暂停值班', resume: '恢复值班', paused: '已暂停', more: '更多操作',
+        take: '将当前对话设为「{name}」总控', takeD: '接入席位态势、独立 Wiki 与任务派发',
+        shCmd: '为「{name}」一键换班', shCmdD: '开启干净会话并交接全部在途任务',
+        opCmd: '跳转到「{name}」总控对话', opCmdD: '直达该席位正在值班的总控会话',
+        syCmd: '将「{name}」未读动态发给总控', syCmdD: '把待读动态发给总控汇总并清空提醒',
+        createdOnly: '任务已创建，启动失败', alreadyAt: '已在「{stage}」',
+        dkSy: '发给总控', dkDmI: '忽略此动态', rRun: '发起复盘', rTag: '待复盘',
+        idleD: '尚未启动会话', cadD: '每 {n} 天', stRd: '可验收', stFn: '待核实',
+        sg_todo: '待办', sg_prog: '进行中', sg_wait: '待我处理', sg_rev: '待验收', sg_done: '已完成', sg_canc: '已取消',
+        rr_error: '出错复盘', rr_interrupted: '中断复盘', rr_stale_spec_block: '规格阻塞', rr_high_turns: '长对话复盘',
+        rr_sample_1_in_5: '抽样复盘', rr_owner_handoff: '交由总控处理', rr_manual: '手动复盘',
+        rs_approval: '等待审批', rs_question: '等待回复', rs_plan_review: '等待确认方案',
+        rs_error: '执行出错', rs_interrupted: '已中断', rs_blocked: '已阻塞', rs_max_tokens: '达到上下文上限',
+        kd_needs_attention: '待处理', kd_turn_ready: '已完成本轮', kd_retro_candidate: '待复盘',
+        kd_routine_due: '到期巡检', kd_desk_mail: '跨席位消息',
+        tmNow: '刚刚', tmM: '{n} 分钟前', tmH: '{n} 小时前', tmD: '{n} 天前',
         sub: '按项目或领域隔离上下文、知识库与任务派发。',
-
-
-        wt_default: '主力',
-        wt_fast: '轻量',
-        wt_custom: '自定义',
-        opWrk: '打开会话',
-        opBd: '在看板中打开',
-        openArtifact: '打开作品',
-        artifactUnavailable: '请先启用作品插件。',
-
-        cancel: '取消',
-        loading: '加载中…',
-        retryLoad: '重试',
-        okTak: '已绑定为「{name}」总控。',
-        okSh: '「{name}」已开启新班次。',
-        okSy: '已发给「{name}」处理。',
-        okDm: '已标为已读。',
-        okRt: '已发起复盘。',
-        okRDm: '已忽略复盘。',
-        okPs: '已暂停值班。',
-        okRs: '已恢复值班。',
-        err: '操作失败：{msg}',
-        alTip: '总控席位有 {n} 项待处理',
-        unTip: '总控席位有 {n} 条未读动态',
-        rowTag: '总控',
-        rowHdAct: '总控席位 · {name}（活跃班次）',
-        rowHdHis: '总控席位 · {name}（历史班次）',
-        hvRun: '运行 {n}',
-        hvBlk: '阻塞 {n}',
-        hvIdle: '当前空闲',
-        sbSec: '总控席位',
-        sbGo: '直达活跃总控对话：{name}',
-        sbAl: '告警 {n}',
-        sbTgl: '展开或折叠总控席位',
-        rfGen: '正在生成回执…',
-        rfLd: '工作回执',
-        dcLd: '派发上下文',
+        wt_default: '主力', wt_fast: '轻量', wt_custom: '自定义',
+        opWrk: '打开会话', opBd: '在看板中打开', openArtifact: '打开作品', artifactUnavailable: '请先启用作品插件。',
+        cancel: '取消', loading: '加载中…', retryLoad: '重试',
+        okTak: '已绑定为「{name}」总控。', okSh: '「{name}」已开启新班次。', okSy: '已发给「{name}」处理。',
+        okDm: '已标为已读。', okRt: '已发起复盘。', okRDm: '已忽略复盘。', okPs: '已暂停值班。', okRs: '已恢复值班。',
+        err: '操作失败：{msg}', alTip: '总控席位有 {n} 项待处理', unTip: '总控席位有 {n} 条未读动态',
+        rowTag: '总控', rowHdAct: '总控席位 · {name}（活跃班次）', rowHdHis: '总控席位 · {name}（历史班次）',
+        hvRun: '运行 {n}', hvBlk: '阻塞 {n}', hvIdle: '当前空闲',
+        sbSec: '总控席位', sbGo: '打开总控对话：{name}', sbPin: '置顶席位', sbUnpin: '取消置顶',
+        sbExp: '展开', sbCol: '收起', sbManage: '管理席位',
+        rfGen: '正在生成回执…', rfLd: '工作回执', dcLd: '派发上下文',
       },
     }
 
@@ -270,6 +139,12 @@ window.__ModuleLoader__.load({
         h('rect', { x: 3, y: 4, width: 18, height: 16, rx: 2 }),
         h('line', { x1: 9, y1: 4, x2: 9, y2: 20 }),
         h('line', { x1: 15, y1: 4, x2: 15, y2: 20 }))
+    }
+
+    function IconPinMini({ size = 14, filled = false }) {
+      return h('svg', { ...svgProps(size), fill: filled ? 'currentColor' : 'none' },
+        h('path', { d: 'M12 17v5' }),
+        h('path', { d: 'M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z' }))
     }
 
     const colorDot = (color, cls = 'cos-dt') => h('span', { className: cls, style: { background: color || '#6366f1' }, 'aria-hidden': true })
@@ -548,67 +423,28 @@ window.__ModuleLoader__.load({
         }
 
         let snap = {
-          loaded: false,
-          busy: false,
-          boardConnected: false,
-          defaultDeskId: 'default',
-          desks: [],
-          fleet: [],
-          templates: [],
-          executionTargets: [],
+          loaded: false, busy: false, boardConnected: false, defaultDeskId: 'default',
+          desks: [], fleet: [], templates: [], executionTargets: [],
           availableEngines: { dshAvailable: true, acpAvailable: false, acpProviders: [] },
           githubBridge: { available: false, read: false, write: false, allowedHosts: [], expectedAccountByHost: {}, authState: 'unavailable' },
           webhookConfig: { enabled: false, updatedAt: null },
-          sessionMap: new Map(),
-          sidebarDesks: [],
-          totalOwnerAlertCount: 0,
-          allBoardProjects: [],
-          allBoardStages: [],
-          projectClaimMap: {},
-          dispatchedSessions: {},
-          jumpRev: 0,
-          selectedDeskId: 'default',
-          pendingOpenModal: null,
-          pendingOpenTab: null,
-          pendingWikiPage: null,
-          toast: null,
+          sessionMap: new Map(), sidebarDesks: [], pinnedDeskIds: readPinnedDesks(),
+          totalOwnerAlertCount: 0, allBoardProjects: [], allBoardStages: [],
+          projectClaimMap: {}, dispatchedSessions: {}, jumpRev: 0,
+          selectedDeskId: 'default', pendingOpenModal: null, pendingOpenTab: null, pendingWikiPage: null, toast: null,
         }
         const listeners = new Set()
-        let pollTimer = null
-        let pollIntervalMs = 0
-        let activePanelCount = 0
-        let lastStateEtag = null
-        let lastWakeAt = 0
-        let inflight = null
-        let inflightSeq = 0
-        let refreshQueued = false
-        let disposed = false
+        let pollTimer = null, pollIntervalMs = 0, activePanelCount = 0, lastStateEtag = null, lastWakeAt = 0, inflight = null, inflightSeq = 0, refreshQueued = false, disposed = false
 
         const notify = () => {
           for (const fn of listeners) { try { fn() } catch {} }
           if (typeof window !== 'undefined') { try { window.dispatchEvent(new CustomEvent('dsh:cos')) } catch {} }
         }
 
-        const sameSessionFact = (a, b) => Boolean(a && b)
-          && a.deskId === b.deskId
-          && a.deskName === b.deskName
-          && a.color === b.color
-          && a.paused === b.paused
-          && a.role === b.role
-          && a.runningCount === b.runningCount
-          && a.blockedCount === b.blockedCount
-          && a.alertCount === b.alertCount
+        const sameSessionFact = (a, b) => Boolean(a && b) && a.deskId === b.deskId && a.deskName === b.deskName && a.color === b.color && a.paused === b.paused && a.role === b.role && a.runningCount === b.runningCount && a.blockedCount === b.blockedCount && a.alertCount === b.alertCount
+        const sameSidebarDesk = (a, b) => Boolean(a && b) && a.id === b.id && a.name === b.name && a.color === b.color && a.paused === b.paused && a.isDefault === b.isDefault && a.activeSessionId === b.activeSessionId && a.runningCount === b.runningCount && a.alertCount === b.alertCount
 
-        const sameSidebarDesk = (a, b) => Boolean(a && b)
-          && a.id === b.id
-          && a.name === b.name
-          && a.color === b.color
-          && a.paused === b.paused
-          && a.activeSessionId === b.activeSessionId
-          && a.runningCount === b.runningCount
-          && a.alertCount === b.alertCount
-
-        const buildDeskIndexes = (desks, prevMap, prevSidebar) => {
+        const buildDeskIndexes = (desks, prevMap, prevSidebar, defaultDeskId = 'default') => {
           const list = Array.isArray(desks) ? desks : []
           const nextMap = new Map()
           const nextSidebar = []
@@ -633,33 +469,29 @@ window.__ModuleLoader__.load({
               const prev = prevMap?.get(d.activeSessionId)
               nextMap.set(d.activeSessionId, sameSessionFact(prev, cand) ? prev : cand)
             }
-            if (d.activeSessionId || runningCount > 0 || alertCount > 0) {
-              nextSidebar.push({
-                id: d.id,
-                name: deskName,
-                color,
-                paused,
-                activeSessionId: d.activeSessionId || '',
-                runningCount,
-                alertCount,
-              })
-            }
+            nextSidebar.push({ id: d.id, name: deskName, color, paused, isDefault: d.id === defaultDeskId, activeSessionId: d.activeSessionId || '', runningCount, alertCount })
           }
-          const reuseSidebar = Array.isArray(prevSidebar)
-            && prevSidebar.length === nextSidebar.length
-            && prevSidebar.every((it, i) => sameSidebarDesk(it, nextSidebar[i]))
+          const reuseSidebar = Array.isArray(prevSidebar) && prevSidebar.length === nextSidebar.length && prevSidebar.every((it, i) => sameSidebarDesk(it, nextSidebar[i]))
           return { sessionMap: nextMap, sidebarDesks: reuseSidebar ? prevSidebar : nextSidebar }
         }
 
         const setSnap = patch => {
           const next = { ...snap, ...patch }
-          if (patch && Object.prototype.hasOwnProperty.call(patch, 'desks')) {
-            const idx = buildDeskIndexes(next.desks, snap.sessionMap, snap.sidebarDesks)
+          if (patch && (Object.prototype.hasOwnProperty.call(patch, 'desks') || Object.prototype.hasOwnProperty.call(patch, 'defaultDeskId'))) {
+            const idx = buildDeskIndexes(next.desks, snap.sessionMap, snap.sidebarDesks, next.defaultDeskId)
             next.sessionMap = idx.sessionMap
             next.sidebarDesks = idx.sidebarDesks
           }
           snap = next
           notify()
+        }
+
+        const togglePinDesk = deskId => {
+          if (!deskId) return
+          const cur = Array.isArray(snap.pinnedDeskIds) ? snap.pinnedDeskIds : []
+          const next = cur.includes(deskId) ? cur.filter(id => id !== deskId) : [deskId, ...cur]
+          writePinnedDesks(next)
+          setSnap({ pinnedDeskIds: next })
         }
 
         const clearToastTimer = () => {
@@ -1213,45 +1045,130 @@ window.__ModuleLoader__.load({
               h('div', { className: 'cos-rh-m' }, parts.join(' · '))))
         }
 
-        function DeskDirectChip({ item, tr }) {
+        function useSidebarSessionState(items) {
+          const itemsRef = React.useRef(items)
+          itemsRef.current = items
+          const cacheRef = React.useRef(EMPTY_SB_SESS)
+          const subSess = React.useCallback(fn => {
+            const offs = []
+            const sl = ctx.sessions?.list
+            const pi = ctx.get('layout')?.panelInfo
+            if (isFn(sl?.subscribe)) offs.push(sl.subscribe(fn))
+            if (isFn(pi?.subscribe)) offs.push(pi.subscribe(fn))
+            return () => { for (const off of offs) { try { off?.() } catch {} } }
+          }, [])
+          const getSnapshot = React.useCallback(() => {
+            const list = itemsRef.current
+            if (!Array.isArray(list) || list.length === 0) return EMPTY_SB_SESS
+            const byId = ctx.sessions?.list?.getSnapshot?.()?.byId
+            if (!byId || typeof byId !== 'object') return EMPTY_SB_SESS
+            const panelActive = ctx.get('layout')?.panelInfo?.getSnapshot?.()?.activePanelId != null
+            let currentDeskId = ''
+            let runningKey = ''
+            for (let i = 0; i < list.length; i += 1) {
+              const it = list[i]
+              const s = it.activeSessionId ? byId[it.activeSessionId] : null
+              if (!s) continue
+              if (!panelActive && !currentDeskId && (s.retainedBy?.mainView ?? 0) > 0) currentDeskId = it.id
+              if (s.running) runningKey = runningKey ? `${runningKey}\0${it.id}` : it.id
+            }
+            const prev = cacheRef.current
+            if (prev.currentDeskId === currentDeskId && prev.runningKey === runningKey) return prev
+            const next = { currentDeskId, runningKey }
+            cacheRef.current = next
+            return next
+          }, [])
+          return React.useSyncExternalStore(subSess, getSnapshot, () => EMPTY_SB_SESS)
+        }
+
+        function SidebarDeskRow({ item, pinned, active, running, tr }) {
           const statusParts = []
           if (item.alertCount > 0) statusParts.push(tf(tr, 'alTip', { n: item.alertCount }))
           else if (item.runningCount > 0) statusParts.push(tf(tr, 'hvRun', { n: item.runningCount }))
           else if (item.paused) statusParts.push(tr('paused'))
           const aria = statusParts.length > 0 ? `${tf(tr, 'sbGo', { name: item.name })} · ${statusParts.join(' · ')}` : tf(tr, 'sbGo', { name: item.name })
-          return h('button', {
-            type: 'button',
-            className: `cos-sb-chip${item.paused ? ' is-ps' : ''}${item.alertCount > 0 ? ' is-al' : ''}`,
-            'aria-label': aria,
-            title: item.name,
-            onClick: () => { void openDeskChat(item.id) },
-          },
-          h('span', { className: 'cos-sb-dot', style: { background: item.color }, 'aria-hidden': true }),
-          h('span', { className: 'cos-sb-cn' }, item.name),
-          item.alertCount > 0
-            ? h('span', { className: 'cos-sb-adot', 'aria-hidden': true })
-            : (item.runningCount > 0 ? h(StateDot, { state: 'ongoing', size: 6 }) : null))
+          const badgeCls = item.alertCount > 0 ? 'cos-sb-dot is-al' : (running ? 'cos-sb-dot is-rn' : '')
+          const init = item.id === 'default' ? '' : deskInitial(item.name)
+          const PinGlyph = pinned ? IconPinFillRegular : IconPinOutlineRegular
+          const pinLabel = tr(pinned ? 'sbUnpin' : 'sbPin')
+          return h('div', { className: `cos-sb-row${active ? ' is-act' : ''}${item.paused ? ' is-ps' : ''}` },
+            h('button', {
+              type: 'button',
+              className: 'cos-sb-main',
+              'aria-label': aria,
+              'aria-current': active ? 'page' : undefined,
+              title: statusParts.length > 0 ? `${item.name} · ${statusParts.join(' · ')}` : item.name,
+              onClick: () => { void openDeskChat(item.id) },
+            },
+            h('span', { className: 'cos-sb-av', style: { '--cos-c': item.color }, 'aria-hidden': true },
+              init ? h('span', { className: 'cos-sb-ch' }, init) : h(IconCompass, { size: 13 }),
+              badgeCls ? h('span', { className: badgeCls }) : null),
+            h('span', { className: 'cos-sb-name' }, item.name)),
+            h('button', {
+              type: 'button',
+              className: `cos-sb-pin${pinned ? ' is-pin' : ''}`,
+              'aria-pressed': pinned,
+              'aria-label': pinLabel,
+              title: pinLabel,
+              onClick: e => { e.stopPropagation(); togglePinDesk(item.id) },
+            }, isComp(PinGlyph) ? h(PinGlyph, { size: 14 }) : h(IconPinMini, { size: 14, filled: pinned })))
         }
 
         function SidebarDesksSection({ wide, t: stT }) {
           const tr = stT ?? t
           const items = useSlice(s => s.sidebarDesks)
-          const [collapsed, setCollapsed] = React.useState(false)
-          if (!wide || !Array.isArray(items) || items.length === 0) return null
-          return h('div', { className: 'cos-sb' },
-            h('button', {
-              type: 'button',
-              className: 'cos-sb-h',
-              'aria-expanded': !collapsed,
-              'aria-label': tr('sbTgl'),
-              onClick: () => setCollapsed(v => !v),
-            },
-            h(collapsed ? IconChevronRightOutlineRegular : IconChevronDownOutlineRegular, { size: 12 }),
-            h('span', { className: 'cos-sb-ht' }, tr('sbSec')),
-            h('span', { className: 'cos-sb-cnt' }, String(items.length))),
-            !collapsed
-              ? h('div', { className: 'cos-sb-strip' }, items.map(item => h(DeskDirectChip, { key: item.id, item, tr })))
-              : null)
+          const pinnedIds = useSlice(s => s.pinnedDeskIds)
+          const live = useSidebarSessionState(items)
+          const [expanded, setExpanded] = React.useState(false)
+          const runningSet = React.useMemo(() => new Set(live.runningKey ? live.runningKey.split('\0') : []), [live.runningKey])
+          const ordered = React.useMemo(() => {
+            if (!Array.isArray(items) || items.length === 0) return EMPTY_LIST
+            const pinRank = new Map()
+            if (Array.isArray(pinnedIds)) {
+              for (let i = 0; i < pinnedIds.length; i += 1) pinRank.set(pinnedIds[i], i)
+            }
+            const tierOf = it => (pinRank.has(it.id) ? 0 : (it.paused ? 3 : ((it.activeSessionId || it.alertCount > 0 || it.runningCount > 0) ? 1 : 2)))
+            return items.map((it, idx) => ({ it, idx, pinned: pinRank.has(it.id), pinIdx: pinRank.get(it.id) ?? 999, tier: tierOf(it) }))
+              .toSorted((a, b) => (a.tier - b.tier) || (a.pinIdx - b.pinIdx) || (a.idx - b.idx))
+          }, [items, pinnedIds])
+          if (!wide || ordered.length === 0) return null
+          const pinnedCount = ordered.reduce((acc, e) => acc + (e.pinned ? 1 : 0), 0)
+          const foldLimit = Math.max(SIDEBAR_DESK_LIMIT, pinnedCount)
+          const hasOverflow = ordered.length > foldLimit
+          const visible = (!hasOverflow || expanded) ? ordered : ordered.slice(0, foldLimit)
+          return h('section', { className: 'cos-sb', 'aria-label': tr('sbSec') },
+            h('div', { className: 'cos-sb-hd' },
+              h('span', { className: 'cos-sb-ht' }, tr('sbSec')),
+              h('div', { className: 'cos-sb-acts' },
+                wrapTip(tr('newD'), h('button', {
+                  type: 'button',
+                  className: 'cos-sb-act',
+                  'aria-label': tr('newD'),
+                  onClick: () => openDeskPanel(null, 'create'),
+                }, isComp(IconPlusOutlineRegular) ? h(IconPlusOutlineRegular, { size: 13 }) : '+'), 'top'),
+                wrapTip(tr('sbManage'), h('button', {
+                  type: 'button',
+                  className: 'cos-sb-act',
+                  'aria-label': tr('sbManage'),
+                  onClick: () => openDeskPanel(null),
+                }, isComp(IconSettingsOutlineRegular) ? h(IconSettingsOutlineRegular, { size: 13 }) : h(IconCompass, { size: 13 })), 'top'))),
+            h('div', { className: 'cos-sb-list' },
+              visible.map(({ it, pinned }) => h(SidebarDeskRow, {
+                key: it.id,
+                item: it,
+                pinned,
+                active: live.currentDeskId === it.id,
+                running: it.runningCount > 0 || runningSet.has(it.id),
+                tr,
+              })),
+              hasOverflow
+                ? h('button', {
+                    type: 'button',
+                    className: 'cos-sb-more',
+                    'aria-expanded': expanded,
+                    onClick: () => setExpanded(v => !v),
+                  }, tr(expanded ? 'sbCol' : 'sbExp'))
+                : null))
         }
 
         function ComposerDock({ sessionId, t: stT }) {
@@ -1263,19 +1180,18 @@ window.__ModuleLoader__.load({
               deskId: view.desk.id,
               items: view.unconsumedInbox ?? EMPTY_LIST,
               subscriptions: view.subscriptions ?? EMPTY_LIST,
-              schedules: view.schedules ?? EMPTY_LIST,
               busy: s.busy,
             }
           })
-          const views = useChatViews(Boolean(slice))
-          if (!slice) return null
+          const hasDockContent = Boolean(slice && (slice.items.length > 0 || slice.subscriptions.length > 0))
+          const views = useChatViews(hasDockContent)
+          if (!hasDockContent) return null
           if (views?.ComposerDockBody) {
             return h(views.ComposerDockBody, {
               sessionId,
               deskId: slice.deskId,
               items: slice.items,
               subscriptions: slice.subscriptions,
-              schedules: slice.schedules,
               busy: slice.busy,
               t: tr,
             })
@@ -1514,8 +1430,13 @@ window.__ModuleLoader__.load({
             }))
         }
 
+        const TRAIL_SLOT = 'conversation.session.header.views.trailing'
+        const hasTrailSlot = () => typeof ctx.slots.has === 'function' && ctx.slots.has(TRAIL_SLOT)
+        const subTrailSlot = fn => (typeof ctx.slots.subscribe === 'function' ? ctx.slots.subscribe(TRAIL_SLOT, fn) : () => {})
+
         function HeaderActionsSlot(props) {
           const tr = props.t ?? t
+          const hasTrailingSlot = React.useSyncExternalStore(subTrailSlot, hasTrailSlot, () => false)
           const slice = useSlice(s => {
             const isCos = Boolean(findViewBySession(s, props.sessionId))
             const canAdopt = !isCos
@@ -1531,18 +1452,26 @@ window.__ModuleLoader__.load({
             }
           })
           const views = useChatViews(slice.isCos)
-          if (slice.isCos) {
-            return views?.HeaderActions ? h(views.HeaderActions, props) : null
-          }
+          if (slice.isCos) return views?.HeaderActions ? h(views.HeaderActions, { ...props, hasTrailingSlot }) : null
           if (!slice.canAdopt) return null
           return h(LightweightAdoptButton, { sessionId: props.sessionId, desks: slice.desks, busy: slice.busy, tr })
         }
 
         function BackToDeskSlot(props) {
+          const hasTrailingSlot = React.useSyncExternalStore(subTrailSlot, hasTrailSlot, () => false)
           const deskId = useSlice(s => resolveReturnDeskId(s, props.sessionId))
           const views = useChatViews(Boolean(deskId))
-          if (!deskId || !views?.BackToDeskButton) return null
-          return h(views.BackToDeskButton, { ...props, deskId })
+          return deskId && views?.BackToDeskButton ? h(views.BackToDeskButton, { ...props, deskId, hasTrailingSlot }) : null
+        }
+
+        function MobileViewsTrailingSlot(props) {
+          const isCos = useSlice(s => Boolean(findViewBySession(s, props.sessionId)))
+          const deskId = useSlice(s => (isCos ? null : resolveReturnDeskId(s, props.sessionId)))
+          const views = useChatViews(isCos || Boolean(deskId))
+          const child = isCos
+            ? (views?.HeaderActions ? h(views.HeaderActions, { ...props, mobileTray: true }) : null)
+            : (deskId && views?.BackToDeskButton ? h(views.BackToDeskButton, { ...props, deskId, mobileTray: true }) : null)
+          return child ? h('div', { className: 'cos-mv-trail' }, child) : null
         }
 
         const QUIET_NO_REPLY_RE = /^[\s`*_~"'“”‘’([{【「『<（]*NO_REPLY[\s`*_~"'“”‘’)\]}】」』>）.!。！]*$/u
@@ -2053,6 +1982,7 @@ window.__ModuleLoader__.load({
         })
         regSlot('conversation.session.header.actions', { id: PANEL_ID, order: 15, locale: NS }, HeaderActionsSlot)
         regSlot('conversation.session.header.utilities', { id: `${PANEL_ID}-back-to-desk`, order: 5, locale: NS }, BackToDeskSlot)
+        regSlot(TRAIL_SLOT, { id: `${PANEL_ID}-mobile-context`, order: 10, locale: NS }, MobileViewsTrailingSlot)
         regSlot('conversation.input.dock', { id: PANEL_ID, order: 10, locale: NS }, ComposerDock)
         for (const toolKey of ['cos_dispatch', 'cos_overview', 'cos_steer', 'cos_shift', 'cos_wiki', 'cos_artifact', 'cos_worker_inspect', 'cos_desk_send', 'cos_subscribe', 'cos_adopt_session', 'cos_propose_desk', 'cos_pr_watch']) {
           regSlot('tool.call.toolview', { key: toolKey, locale: NS, priority: -10 }, CosToolRow)
@@ -2192,7 +2122,7 @@ window.__ModuleLoader__.load({
   meta: () => ({
     stylesheets: {
       'client.css': {
-        text: () => `.cos-bd,.cos-dk,.cos-ha-lt,.cos-pg-ld,.cos-rf-ld,.cos-dc-ld,.cos-dc-inl{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd{display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-ha-lt{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht-lt{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn-lt{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-dt{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:8px;height:8px}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:8px;padding:0}.cos-dk-l:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:4px;margin:2px 0 6px}.cos-sb-h{display:flex;align-items:center;gap:var(--dsh-sidebar-label-gap,6px);width:100%;height:24px;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border:none;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);cursor:pointer;text-align:left;box-sizing:border-box;color:var(--dsw-alias-label-tertiary);font-size:12px;font-weight:500}.cos-sb-strip{display:flex;flex-wrap:wrap;gap:4px;padding:0 var(--dsh-sidebar-row-padding,12px);min-width:0}.cos-sb-chip{display:inline-flex;align-items:center;gap:5px;flex:1 1 calc(50% - 4px);min-width:0;max-width:100%;height:28px;padding:0 8px;border:.5px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-sm,8px);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;font-weight:500;cursor:pointer;box-sizing:border-box;transition:background-color 120ms ease,border-color 120ms ease}.cos-sb-chip.is-ps{opacity:.68}.cos-sb-chip.is-al{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 38%,var(--dsw-alias-border-l2))}.cos-sb-dot{width:7px;height:7px;border-radius:999px;corner-shape:round;flex:none}.cos-sb-adot{width:6px;height:6px;border-radius:999px;corner-shape:round;flex:none;margin-left:auto;background:var(--dsw-alias-state-warn-primary)}.cos-sb-cn{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}.cos-sb-h:focus-visible,.cos-sb-chip:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-ht{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-cnt{flex:none;font-size:11px;color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums}@media (hover:hover){.cos-sb-h:hover,.cos-sb-chip:hover{background:var(--dsw-alias-interactive-bg-hover)}}@media (pointer:coarse){.cos-sb-h{min-height:30px}.cos-sb-chip{min-height:32px}}.cos-qr-f{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}.cos-rf-ld{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:4px 10px;margin:6px 0 2px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c3);font-size:12px;line-height:18px}.cos-dc-ld{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;min-height:32px;padding:5px 10px;margin:8px 0 0;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c3);font-size:12px;line-height:18px;white-space:normal;word-break:normal}.cos-dc-ld[data-leading]{margin-top:0}.cos-dc-inl{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:0 6px;border-radius:var(--rx);border:.5px solid var(--b1);background:var(--bg1);color:var(--c2);font-size:11.5px;line-height:18px;vertical-align:baseline;white-space:nowrap}`,
+        text: () => `.cos-bd,.cos-dk,.cos-ha-lt,.cos-pg-ld,.cos-rf-ld,.cos-dc-ld,.cos-dc-inl{--c1:var(--dsw-alias-label-primary);--c2:var(--dsw-alias-label-secondary);--c3:var(--dsw-alias-label-tertiary);--b1:var(--dsw-alias-border-l1);--b2:var(--dsw-alias-border-l2);--b3:var(--dsw-alias-border-l3);--bg0:var(--dsw-alias-bg-base);--bg1:var(--dsw-alias-bg-layer-1);--bg2:var(--dsw-alias-bg-layer-2);--hv:var(--dsw-alias-interactive-bg-hover);--pr:var(--dsw-alias-state-business-primary);--wn:var(--dsw-alias-state-warn-primary);--er:var(--dsw-alias-state-error-primary);--rs:var(--dsw-radius-sm,8px);--rl:var(--dsw-radius-lg,12px);--rx:var(--dsw-radius-xs,6px);--rg:var(--dsw-focus-ring-color,var(--pr))}.cos-bd{display:inline-flex;align-items:center;justify-content:center;font-variant-numeric:tabular-nums;min-width:16px;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;background:var(--hv);color:var(--c2);font-size:11px;font-weight:600;line-height:1}.cos-bd.is-w{background:var(--wn);color:var(--dsw-alias-label-on-color)}.cos-bd:not([data-wide]){min-width:14px;height:14px;padding:0 3px;font-size:9.5px}.cos-ha-lt{display:inline-flex;align-items:center;gap:2px;flex:none}.cos-ht-lt{gap:6px;padding-inline:8px;color:var(--c2);font-weight:500}.cos-hn-lt{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-dt{display:inline-block;border-radius:999px;corner-shape:round;flex:none;width:8px;height:8px}.cos-dk{container-type:inline-size;box-sizing:border-box;flex:none;margin:0 auto;width:calc(100% - 2 * var(--dsh-composer-side-clearance,16px) - 4 * var(--dsh-composer-dock-inset,8px));max-width:calc(var(--dsh-composer-card-max-width,760px) - 4 * var(--dsh-composer-dock-inset,8px))}.cos-dk-c{position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:var(--rl);background:var(--bg2);--dsw-elevation-stroke-color:var(--b1);box-shadow:var(--dsw-elevation-panel);color:var(--c1)}.cos-dk[data-urgent] .cos-dk-c{--dsw-elevation-stroke-color:color-mix(in srgb,var(--wn) 42%,var(--b1))}.cos-dk-h{display:flex;align-items:center;gap:6px;min-height:36px;padding:4px 6px 4px 12px;box-sizing:border-box}.cos-dk-l{display:flex;align-items:center;flex:1 1 auto;min-width:0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer;gap:8px;padding:0}.cos-dk-l:focus-visible{outline:var(--dsw-focus-ring-width,2px) solid var(--rg);outline-offset:-1px}.cos-dk-t{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;line-height:20px;font-weight:500;color:var(--c1);white-space:nowrap}.cos-pg-ld{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:var(--bg0);color:var(--c3);font-size:13px}.cos-rt{flex:none;display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;corner-shape:round;font-size:10px;font-weight:600;line-height:14px;white-space:nowrap;color:color-mix(in srgb,var(--cos-c,#6366f1) 82%,var(--dsw-alias-label-primary));background:color-mix(in srgb,var(--cos-c,#6366f1) 14%,transparent);border:1px solid color-mix(in srgb,var(--cos-c,#6366f1) 30%,transparent)}.cos-rt.is-ps{opacity:.6}.cos-rh{display:flex;align-items:flex-start;gap:8px;min-width:0}.cos-rh-ic{flex:none;display:inline-flex;align-items:center;height:16px;color:color-mix(in srgb,var(--cos-c,#6366f1) 76%,var(--dsw-alias-hovercard-label-primary))}.cos-rh-bd{display:flex;flex-direction:column;gap:2px;min-width:0}.cos-rh-t{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-primary);overflow-wrap:break-word}.cos-rh-m{font-size:12px;line-height:16px;color:var(--dsw-alias-hovercard-label-secondary);font-variant-numeric:tabular-nums}.cos-sb{display:flex;flex-direction:column;gap:2px;margin:4px 0 8px}.cos-sb-hd{display:flex;align-items:center;justify-content:space-between;gap:4px;height:28px;padding:0 calc(var(--dsh-sidebar-row-padding,12px) - 4px) 0 var(--dsh-sidebar-row-padding,12px);box-sizing:border-box;color:var(--dsw-alias-label-tertiary)}.cos-sb-ht{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:20px;font-weight:500}.cos-sb-acts{display:inline-flex;align-items:center;gap:2px;flex:none;transition:opacity 120ms ease}.cos-sb-act,.cos-sb-pin{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-tertiary);cursor:pointer;flex:none;transition:opacity 120ms ease,color 120ms ease,background-color 120ms ease}.cos-sb-list{display:flex;flex-direction:column;gap:1px;min-width:0}.cos-sb-row{display:flex;align-items:center;gap:4px;height:34px;padding:0 4px 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px));border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);box-sizing:border-box;min-width:0;transition:background-color 120ms ease}.cos-sb-row.is-act{background:var(--dsw-alias-interactive-bg-hover)}.cos-sb-row.is-ps .cos-sb-main{opacity:.64}.cos-sb-main{display:flex;align-items:center;gap:10px;flex:1 1 auto;min-width:0;height:100%;padding:0;border:0;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;font-size:14px;line-height:20px;font-weight:400;text-align:left;cursor:pointer}.cos-sb-av{position:relative;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:var(--dsw-radius-xs,6px);flex:none;background:color-mix(in srgb,var(--cos-c,#6366f1) 16%,transparent);color:var(--cos-c,#6366f1);box-shadow:inset 0 0 0 .5px color-mix(in srgb,var(--cos-c,#6366f1) 28%,transparent)}.cos-sb-ch{font-size:11px;font-weight:600;line-height:1}.cos-sb-dot{position:absolute;right:-2px;bottom:-2px;width:7px;height:7px;border-radius:999px;corner-shape:round;box-shadow:0 0 0 1.5px var(--dsw-specific-sidebar-fill,var(--dsw-alias-bg-base))}.cos-sb-dot.is-al{background:var(--dsw-alias-state-warn-primary)}.cos-sb-dot.is-rn{background:var(--dsw-alias-state-business-primary)}.cos-sb-name{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cos-sb-pin.is-pin{opacity:1;color:var(--dsw-alias-label-tertiary)}.cos-sb-more{display:flex;align-items:center;width:100%;height:32px;padding:0 var(--dsh-sidebar-row-padding,12px) 0 calc(var(--dsh-sidebar-row-padding,12px) - var(--dsh-sidebar-paint-inset,3px) + 30px);border:0;border-inline:var(--dsh-sidebar-paint-inset,3px) solid transparent;background:transparent;background-clip:padding-box;border-radius:var(--dsw-radius-md,8px);box-sizing:border-box;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13.5px;line-height:20px;font-weight:400;text-align:left;cursor:pointer;transition:background-color 120ms ease,color 120ms ease}.cos-sb-main:focus-visible,.cos-sb-pin:focus-visible,.cos-sb-act:focus-visible,.cos-sb-more:focus-visible{outline:2px solid var(--dsw-focus-ring-color,var(--dsw-alias-state-business-primary));outline-offset:-2px}.cos-sb-hd:focus-within .cos-sb-acts,.cos-sb-row:focus-within .cos-sb-pin{opacity:1}@media (hover:hover){.cos-sb-acts,.cos-sb-pin:not(.is-pin){opacity:0}.cos-sb-hd:hover .cos-sb-acts,.cos-sb-row:hover .cos-sb-pin,.cos-sb-pin:hover{opacity:1}.cos-sb-row:hover,.cos-sb-more:hover{background:var(--dsw-alias-interactive-bg-hover)}.cos-sb-act:hover,.cos-sb-pin:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}.cos-sb-more:hover{color:var(--dsw-alias-label-secondary)}}@media (hover:none),(pointer:coarse){.cos-sb-acts,.cos-sb-pin{opacity:1}.cos-sb-row,.cos-sb-more{min-height:36px}}.cos-qr-f{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary)}.cos-rf-ld{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:4px 10px;margin:6px 0 2px;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c3);font-size:12px;line-height:18px}.cos-dc-ld{display:flex;align-items:center;gap:6px;width:100%;box-sizing:border-box;min-height:32px;padding:5px 10px;margin:8px 0 0;border:.5px solid var(--b2);border-radius:var(--rs);background:var(--bg1);color:var(--c3);font-size:12px;line-height:18px;white-space:normal;word-break:normal}.cos-dc-ld[data-leading]{margin-top:0}.cos-dc-inl{display:inline-flex;align-items:center;gap:4px;margin-left:6px;padding:0 6px;border-radius:var(--rx);border:.5px solid var(--b1);background:var(--bg1);color:var(--c2);font-size:11.5px;line-height:18px;vertical-align:baseline;white-space:nowrap}`,
       },
     },
   }),

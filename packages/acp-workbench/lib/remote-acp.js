@@ -92,6 +92,7 @@ export class SessionLeaseController {
     this.machineId = null
     this.leaseId = null
     this.leaseEpoch = 0
+    this.tokenId = null
     this.token = null
     this.expiresAtMs = null
     this.lastSeq = 0
@@ -129,6 +130,7 @@ export class SessionLeaseController {
           ...activated,
           leaseEpoch: activated?.state?.leaseEpoch ?? epoch,
           leaseId: activated?.llmProxyLease?.leaseId ?? activated?.leaseId,
+          tokenId: activated?.llmProxyLease?.tokenId ?? activated?.tokenId,
           token: activated?.llmLeaseToken ?? activated?.token,
           expiresAtMs: activated?.llmProxyLease?.expiresAtMs ?? activated?.expiresAtMs,
         }
@@ -150,6 +152,9 @@ export class SessionLeaseController {
     this.leaseEpoch = typeof raw?.leaseEpoch === 'number' && Number.isSafeInteger(raw.leaseEpoch)
       ? raw.leaseEpoch
       : (typeof raw?.epoch === 'number' && Number.isSafeInteger(raw.epoch) ? raw.epoch : 1)
+    this.tokenId = typeof raw?.tokenId === 'string' && raw.tokenId
+      ? raw.tokenId
+      : (typeof raw?.llmProxyLease?.tokenId === 'string' && raw.llmProxyLease.tokenId ? raw.llmProxyLease.tokenId : null)
     this.token = typeof raw?.token === 'string' && raw.token
       ? raw.token
       : (typeof raw?.stepToken === 'string' && raw.stepToken
@@ -248,7 +253,8 @@ export class SessionLeaseController {
       machineId: this.machineId,
       leaseId: this.leaseId,
       leaseEpoch: this.leaseEpoch,
-      token: this.token,
+      tokenId: this.tokenId,
+      hasToken: Boolean(this.token),
       expiresAtMs: this.expiresAtMs,
       lastSeq: this.lastSeq,
     }
@@ -335,6 +341,7 @@ export class RemoteAcpConnection {
           reverseMcpTools: DEFAULT_REVERSE_MCP_TOOLS,
           lease,
           token: issued?.token ?? '',
+          cwd: this.cwd,
           hubBaseUrl,
         })
       }

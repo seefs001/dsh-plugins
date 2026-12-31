@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { access } from 'node:fs/promises'
 import { digest, matchesStaged, OpError, readChanges } from './review.js'
-import { createRemoteChangesGit, resolveRemoteGitTarget } from './daemon-git.js'
+import { createRemoteChangesGit, isSafeGitRef, resolveRemoteGitTarget } from './daemon-git.js'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
@@ -543,6 +543,9 @@ export function apply(ctx, config = {}) {
   }
 
   async function readDiffSnapshot(sessionId, callerSignal, { staged = false, baseRef = '', filePath = '' } = {}) {
+    if (baseRef && !isSafeGitRef(baseRef)) {
+      throw new OpError(400, 'Invalid baseRef')
+    }
     const signal = callerSignal ? AbortSignal.any([lifetime.signal, callerSignal]) : lifetime.signal
     const repo = await readRepository(ctx, sessionId, cfg, signal)
     if (repo.remote) {

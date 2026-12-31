@@ -795,33 +795,6 @@ export function registerCosDeskLifecycle(cosRt) {
     return false
   }
 
-  const syncDeskSessionPin = async (nextSid, prevSid = null) => {
-    const wsCtrl = ctx.get?.('workspaceController')
-    const wsReg = ctx.get?.('workspaceRegistry')
-    if (nextSid) {
-      if (typeof wsCtrl?.pinSession === 'function') {
-        await Promise.resolve(wsCtrl.pinSession({ sessionId: nextSid })).catch(err => {
-          ctx.logger?.warn?.(`chief-of-staff: pinSession failed for ${nextSid}: ${err?.message ?? err}`)
-        })
-      } else if (typeof wsReg?.pinSession === 'function') {
-        await Promise.resolve(wsReg.pinSession(nextSid)).catch(err => {
-          ctx.logger?.warn?.(`chief-of-staff: workspaceRegistry.pinSession failed for ${nextSid}: ${err?.message ?? err}`)
-        })
-      }
-    }
-    if (prevSid && prevSid !== nextSid && !findDeskByActiveSession(cosRt.registry, prevSid)) {
-      if (typeof wsCtrl?.unpinSession === 'function') {
-        await Promise.resolve(wsCtrl.unpinSession({ sessionId: prevSid })).catch(err => {
-          ctx.logger?.warn?.(`chief-of-staff: unpinSession failed for ${prevSid}: ${err?.message ?? err}`)
-        })
-      } else if (typeof wsReg?.unpinSession === 'function') {
-        await Promise.resolve(wsReg.unpinSession(prevSid)).catch(err => {
-          ctx.logger?.warn?.(`chief-of-staff: workspaceRegistry.unpinSession failed for ${prevSid}: ${err?.message ?? err}`)
-        })
-      }
-    }
-  }
-
   const createFreshCosSession = async (desk, { modelSelection = null, explicitModel = false } = {}) => {
     const cwd = await cosRt.resolveDeskCwd(desk)
     const wsCtrl = ctx.get?.('workspaceController')
@@ -927,9 +900,6 @@ export function registerCosDeskLifecycle(cosRt) {
     if (!created) {
       await ensureDeskSessionTitle(targetSid, updatedDesk, { force: prevSid !== targetSid })
     }
-    if (created || prevSid !== targetSid) {
-      await syncDeskSessionPin(targetSid, prevSid)
-    }
     if (sendInitialBrief || selfHealed) {
       const ov = await cosRt.buildOverviewForDesk(updatedDesk.id)
       const handoff = buildShiftHandoffPrompt({
@@ -1016,10 +986,10 @@ export function registerCosDeskLifecycle(cosRt) {
       }),
     }))
     const updatedDesk = findDeskById(cosRt.registry, targetDesk.id)
-    await syncDeskSessionPin(newSid, prevSid)
     consecutiveAutoRelaysByDesk.set(updatedDesk.id, 0)
-    await cosRt.reconcileAcpPendingInteractions(updatedDesk.id).catch(err => cosRt.logAsyncError('shift-reconcile-acp', err))
     cosRt.bumpRuntimeMetaRev()
+    cosRt.syncCosToolScopes()
+    await cosRt.reconcileAcpPendingInteractions(updatedDesk.id).catch(err => cosRt.logAsyncError('shift-reconcile-acp', err))
     cosRt.clearDeskAutoRelayTimer(updatedDesk.id)
     if (prevSid) {
       pendingReceipts.delete(prevSid)
@@ -1099,6 +1069,5 @@ export function registerCosDeskLifecycle(cosRt) {
     resolveModelForApply,
     sendDeskMail,
     shiftDesk,
-    syncDeskSessionPin,
   })
 }

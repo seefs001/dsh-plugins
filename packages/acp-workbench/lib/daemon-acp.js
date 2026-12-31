@@ -441,33 +441,36 @@ export function isUnsupportedMethodError(error) {
 export async function issueAcpPolicyEnvelope(registry, {
   machineId,
   sessionId = 'acp-workbench',
-  workspaceRoot = '/',
+  workspaceRoot = '',
+  cwd = '',
   writePaths = [],
-  allowNetwork = true,
+  allowNetwork = false,
   grantTier = 'workspace_write',
   ttlMs = DEFAULT_POLICY_TTL_MS,
 } = {}) {
+  const resolvedRoot = cleanString(workspaceRoot || cwd, MAX_PATH_CHARS)
+  if (!resolvedRoot || resolvedRoot === '/') {
+    throw Object.assign(new Error('Concrete workspaceRoot is required to issue ACP policy envelope'), {
+      code: 'MISSING_WORKSPACE_ROOT',
+    })
+  }
   const resolved = resolveDaemonRegistry(registry)
   if (!resolved) return undefined
   const signer = typeof resolved.issuePolicyEnvelope === 'function'
     ? resolved.issuePolicyEnvelope.bind(resolved)
     : (typeof resolved.signPolicyEnvelope === 'function' ? resolved.signPolicyEnvelope.bind(resolved) : null)
   if (!signer) return undefined
-  try {
-    return await signer({
-      machineId,
-      sessionId,
-      grantTier,
-      workspaceRoot: workspaceRoot || '/',
-      writePaths: Array.isArray(writePaths) ? writePaths : [],
-      allowNetwork: Boolean(allowNetwork),
-      nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
-      dshFsRoots: { fs: 'dshfs://fs', ro: 'dshfs://ro', run: 'dshfs://run' },
-      ttlMs,
-    })
-  } catch {
-    return undefined
-  }
+  return signer({
+    machineId,
+    sessionId,
+    grantTier,
+    workspaceRoot: resolvedRoot,
+    writePaths: Array.isArray(writePaths) ? writePaths : [],
+    allowNetwork: allowNetwork === true,
+    nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+    dshFsRoots: { fs: 'dshfs://fs', ro: 'dshfs://ro', run: 'dshfs://run' },
+    ttlMs,
+  })
 }
 
 function buildAbortSignal(signal, timeoutMs) {
@@ -495,24 +498,32 @@ async function invokeSingleMethod(registry, machineId, domain, method, params, {
   timeoutMs = DEFAULT_RPC_TIMEOUT_MS,
   policyEnvelope,
   workspaceRoot,
+  cwd,
   sessionId,
   grantTier,
   writePaths,
+  allowNetwork,
 } = {}) {
   const effectiveSignal = buildAbortSignal(signal, timeoutMs)
+  const resolvedWorkspaceRoot = cleanString(workspaceRoot ?? cwd ?? params?.cwd ?? params?.repoPath, MAX_PATH_CHARS)
+  const envelope = policyEnvelope ?? await issueAcpPolicyEnvelope(registry, {
+    machineId,
+    sessionId,
+    workspaceRoot: resolvedWorkspaceRoot,
+    grantTier,
+    writePaths,
+    allowNetwork,
+  })
   const direct = lookupNamespacedMethod(registry, method)
   if (direct) {
-    const raw = await direct.fn.call(direct.group, machineId, params, { signal: effectiveSignal, timeoutMs })
+    const raw = await direct.fn.call(direct.group, machineId, params, {
+      signal: effectiveSignal,
+      timeoutMs,
+      ...(envelope ? { policyEnvelope: envelope } : {}),
+    })
     return unwrapDaemonRpc(raw)
   }
   if (typeof registry.dispatchRpc === 'function') {
-    const envelope = policyEnvelope ?? await issueAcpPolicyEnvelope(registry, {
-      machineId,
-      sessionId,
-      workspaceRoot,
-      grantTier,
-      writePaths,
-    })
     const request = {
       requestId: `acp_${randomUUID().slice(0, 12)}`,
       domain,
@@ -524,13 +535,6 @@ async function invokeSingleMethod(registry, machineId, domain, method, params, {
     return unwrapDaemonRpc(raw)
   }
   if (typeof registry.invoke === 'function') {
-    const envelope = policyEnvelope ?? await issueAcpPolicyEnvelope(registry, {
-      machineId,
-      sessionId,
-      workspaceRoot,
-      grantTier,
-      writePaths,
-    })
     const raw = await registry.invoke(machineId, method, params, {
       signal: effectiveSignal,
       timeoutMs,
@@ -539,15 +543,27 @@ async function invokeSingleMethod(registry, machineId, domain, method, params, {
     return unwrapDaemonRpc(raw)
   }
   if (typeof registry.call === 'function') {
-    const raw = await registry.call(machineId, method, params, { signal: effectiveSignal, timeoutMs })
+    const raw = await registry.call(machineId, method, params, {
+      signal: effectiveSignal,
+      timeoutMs,
+      ...(envelope ? { policyEnvelope: envelope } : {}),
+    })
     return unwrapDaemonRpc(raw)
   }
   if (typeof registry.rpc === 'function') {
-    const raw = await registry.rpc(machineId, method, params, { signal: effectiveSignal, timeoutMs })
+    const raw = await registry.rpc(machineId, method, params, {
+      signal: effectiveSignal,
+      timeoutMs,
+      ...(envelope ? { policyEnvelope: envelope } : {}),
+    })
     return unwrapDaemonRpc(raw)
   }
   if (typeof registry.request === 'function') {
-    const raw = await registry.request(machineId, method, params, { signal: effectiveSignal, timeoutMs })
+    const raw = await registry.request(machineId, method, params, {
+      signal: effectiveSignal,
+      timeoutMs,
+      ...(envelope ? { policyEnvelope: envelope } : {}),
+    })
     return unwrapDaemonRpc(raw)
   }
   throw Object.assign(new Error(`Daemon registry cannot dispatch "${method}" on machine "${machineId}"`), {
@@ -581,9 +597,10 @@ export async function openDaemonMethodStream(source, machineId, domain, methodOr
   const envelope = options.policyEnvelope ?? await issueAcpPolicyEnvelope(registry, {
     machineId,
     sessionId: options.sessionId,
-    workspaceRoot: options.workspaceRoot,
+    workspaceRoot: options.workspaceRoot ?? options.cwd ?? params?.cwd ?? params?.repoPath,
     grantTier: options.grantTier,
     writePaths: options.writePaths,
+    allowNetwork: options.allowNetwork,
   })
   let lastError = null
   for (let i = 0; i < methods.length; i++) {
@@ -644,7 +661,7 @@ export async function probeRemoteEngines(source, machineId, { cwd, providerId, s
     'acp',
     ['acp.listEngines', 'acp.probeEngines', 'acp.probe'],
     params,
-    { signal, timeoutMs, workspaceRoot: cwd || '/', grantTier: 'read_only' },
+    { signal, timeoutMs, workspaceRoot: cwd, grantTier: 'read_only' },
   )
   const rawList = Array.isArray(raw)
     ? raw
@@ -694,7 +711,7 @@ export async function probeRemoteEngine(source, machineId, provider, { cwd, mode
         mode,
         ...(cursor ? { cursor } : {}),
       },
-      { signal, timeoutMs, workspaceRoot: cwd || '/', grantTier: 'read_only' },
+      { signal, timeoutMs, workspaceRoot: cwd, grantTier: 'read_only' },
     )
   } catch (error) {
     throw new Error(`Remote ACP probe failed on machine "${summary.label}": ${error?.message ?? 'unknown error'}`, { cause: error })
@@ -972,6 +989,8 @@ export async function ensureRemoteReverseMcp(source, machineId, {
   sessionId,
   dshSessionId,
   providerId,
+  cwd = '',
+  workspaceRoot = '',
   serverNames = ['dsh_agents', 'dsh_mcp', 'dsh_fs_master'],
   reverseMcpTools = [],
   lease = null,
@@ -1016,7 +1035,7 @@ export async function ensureRemoteReverseMcp(source, machineId, {
         expiresAtMs,
         tunnel: 'noise_nk',
       },
-      { signal, timeoutMs, grantTier: 'workspace_write' },
+      { signal, timeoutMs, workspaceRoot: workspaceRoot || cwd, grantTier: 'workspace_write' },
     )
   } catch (error) {
     if (!isUnsupportedMethodError(error)) throw error
@@ -1166,7 +1185,7 @@ export async function queryRemoteUsage(source, machineId, provider, { cwd, signa
       ...(command ? { command } : {}),
       ...(cwd ? { cwd } : {}),
     },
-    { signal, timeoutMs, workspaceRoot: cwd || '/', grantTier: 'read_only' },
+    { signal, timeoutMs, workspaceRoot: cwd, grantTier: 'read_only' },
   )
   return normalizeRemoteSubscriptionPayload(raw, provider, id, fetchedAt)
 }
@@ -1184,7 +1203,7 @@ export async function checkRemoteHealth(source, machineId, provider, { cwd, sign
       ...(providerId ? { engineId: providerId, providerId } : {}),
       ...(cwd ? { cwd } : {}),
     },
-    { signal, timeoutMs, workspaceRoot: cwd || '/', grantTier: 'read_only' },
+    { signal, timeoutMs, workspaceRoot: cwd, grantTier: 'read_only' },
   )
   const credentialStatus = cleanString(
     raw?.credentialStatus ?? raw?.authStatus?.state ?? raw?.account?.state,

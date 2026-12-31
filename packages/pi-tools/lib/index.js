@@ -65,7 +65,6 @@ import {
   evaluatePolicyPathAccess,
   executeDshFsListTool,
   executeDshFsReadTool,
-  getCoreDshFsService,
   isDshFsUriLike,
   policyDenialToEnvelope,
   readViaCoreDshFs,
@@ -328,7 +327,7 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
                 },
               }
             }
-            if (remoteInfo || dshTarget.explicitUri || getCoreDshFsService(ctx)) {
+            if (remoteInfo || dshTarget.explicitUri) {
               return writeViaCoreDshFs(ctx, dshTarget.parsed, text, {
                 exec,
                 remoteInfo,
@@ -508,23 +507,25 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
               }
             }
             const rawInputPath = typeof input.path === 'string' ? input.path : ''
-            const directDshFsTarget = rawInputPath
-              ? resolveDshFsTarget(rawInputPath, '', { remoteHome: remoteInfo?.home, allowAreaRoot: true })
+            const directDshFsPath = definition.name === 'read' && rawInputPath
+              ? parseReadSelector(rawInputPath).basePath
+              : rawInputPath
+            const directDshFsTarget = directDshFsPath
+              ? resolveDshFsTarget(directDshFsPath, '', { remoteHome: remoteInfo?.home, allowAreaRoot: true })
               : { isDshFs: false, explicitUri: false, parsed: null }
             const routeViaDshFs = directDshFsTarget.isDshFs && (
               directDshFsTarget.explicitUri
               || Boolean(remoteInfo)
-              || Boolean(getCoreDshFsService(ctx))
             )
             if (bashIntercepted) {
               file = undefined
             } else if (routeViaDshFs && definition.name === 'read') {
-              result = await executeDshFsReadTool(ctx, input, { exec, remoteInfo })
+              result = await executeDshFsReadTool(ctx, input, { exec, remoteInfo, parsed: directDshFsTarget.parsed })
               if (result?.readBuffer) readBuffer = result.readBuffer
               if (result?.meta?.shape === 'paths') readDirMeta = result.meta
               if (result?.selectorTarget) readSelectorInfo = result.selectorTarget
             } else if (routeViaDshFs && definition.name === 'ls') {
-              result = await executeDshFsListTool(ctx, input, { exec, remoteInfo })
+              result = await executeDshFsListTool(ctx, input, { exec, remoteInfo, parsed: directDshFsTarget.parsed })
               if (Array.isArray(result?.listedPaths)) capturedPaths = result.listedPaths
             } else if (routeViaDshFs && definition.name === 'write') {
               let expectedRev
@@ -833,7 +834,11 @@ export function createTools(ctx, config = normalizeConfig(), executor, toolOptio
           } else if (definition.name === 'read' && result.structuredContent?.type === 'image') {
             labelImage(result, input.path)
           } else if (definition.name === 'read' && typeof input.path === 'string') {
-            const target = readSelectorInfo ? readSelectorInfo.path : resolveTargetPath(input.path)
+            const target = readSelectorInfo
+              ? readSelectorInfo.path
+              : (typeof result?.resolvedPath === 'string' && result.resolvedPath
+                ? result.resolvedPath
+                : resolveTargetPath(input.path))
             const offset = readSelectorInfo
               ? readSelectorInfo.firstLine
               : (Number.isInteger(input.offset) && input.offset >= 1 ? input.offset : 1)
@@ -1166,6 +1171,7 @@ export async function apply(ctx, rawConfig = {}) {
   loadout.sync()
   ctx.effect(() => {
     const tools = ctx.tools
+    const disposers = []
     if (typeof tools?.useMiddleware === 'function') {
       const dispose = tools.useMiddleware(async (context, next) => {
         const exec = context?.execution
@@ -1181,42 +1187,45 @@ export async function apply(ctx, rawConfig = {}) {
         }
         return next()
       })
-      return () => {
-        if (typeof dispose === 'function') dispose()
-      }
+      if (typeof dispose === 'function') disposers.push(dispose)
     }
-    if (typeof tools?.execute !== 'function') return () => {}
-    const original = tools.execute
-    const hadOwn = Object.hasOwn(tools, 'execute')
-    let hooked = true
-    const wrapped = function piExecute(input) {
-      if (hooked && input?.agent && loadout.contains(input.agent) && Array.isArray(input.calls)) {
-        const releaseStep = input.toolStep ? executor.beginStepExecution(input.agent, input.toolStep) : null
-        try {
-          const available = (aliasName, target) => !executor.get(aliasName, input.agent, input.toolStep)
-            && loadout.enabled(target, input.agent, input.toolStep) && executor.get(target, input.agent, input.toolStep) !== undefined
-          const calls = input.calls.map(block => aliasToolCall(block, available, loadout.ownNames))
-          const changed = calls.some((block, index) => block !== input.calls[index])
-          const nextInput = changed || input.maxParallelToolCalls === undefined
-            ? { ...input, ...(changed ? { calls } : {}), maxParallelToolCalls: input.maxParallelToolCalls ?? config.maxParallel }
-            : input
-          const result = original.call(this, nextInput)
-          if (!releaseStep) return result
-          return Promise.resolve(result).finally(releaseStep)
-        } catch (error) {
-          releaseStep?.()
-          throw error
+    if (typeof tools?.execute === 'function') {
+      const original = tools.execute
+      const hadOwn = Object.hasOwn(tools, 'execute')
+      let hooked = true
+      const wrapped = function piExecute(input) {
+        if (hooked && input?.agent && loadout.contains(input.agent) && Array.isArray(input.calls)) {
+          const releaseStep = input.toolStep ? executor.beginStepExecution(input.agent, input.toolStep) : null
+          try {
+            const capturedStep = input.toolStep && loadout.hasStep(input.toolStep) ? input.toolStep : undefined
+            const available = (aliasName, target) => !executor.get(aliasName, input.agent, input.toolStep)
+              && loadout.enabled(target, input.agent, capturedStep) && executor.get(target, input.agent, input.toolStep) !== undefined
+            const calls = input.calls.map(block => aliasToolCall(block, available, loadout.ownNames))
+            const changed = calls.some((block, index) => block !== input.calls[index])
+            const nextInput = changed || input.maxParallelToolCalls === undefined
+              ? { ...input, ...(changed ? { calls } : {}), maxParallelToolCalls: input.maxParallelToolCalls ?? config.maxParallel }
+              : input
+            const result = original.call(this, nextInput)
+            if (!releaseStep) return result
+            return Promise.resolve(result).finally(releaseStep)
+          } catch (error) {
+            releaseStep?.()
+            throw error
+          }
         }
+        return original.call(this, input)
       }
-      return original.call(this, input)
+      tools.execute = wrapped
+      disposers.push(() => {
+        hooked = false
+        if (tools.execute === wrapped) {
+          if (hadOwn) tools.execute = original
+          else delete tools.execute
+        }
+      })
     }
-    tools.execute = wrapped
     return () => {
-      hooked = false
-      if (tools.execute === wrapped) {
-        if (hadOwn) tools.execute = original
-        else delete tools.execute
-      }
+      for (const dispose of disposers.toReversed()) dispose()
     }
   }, 'pi-tools: execute middleware')
   ctx.effect(() => {

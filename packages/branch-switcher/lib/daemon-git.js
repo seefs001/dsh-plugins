@@ -156,6 +156,18 @@ export function resolveRemoteBinding(ctx, session) {
   return null
 }
 
+export function isSafeGitRef(value) {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) return false
+  if (value.startsWith('-') || value.startsWith('/')) return false
+  if (value.includes('../') || value.includes('\\')) return false
+  if (/[\s;|&$`]/u.test(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i)
+    if (code <= 0x1f || code === 0x7f) return false
+  }
+  return true
+}
+
 function unwrapRpc(response) {
   if (!response || typeof response !== 'object') return response
   if (response.ok === false) {
@@ -196,27 +208,42 @@ export function createRemoteBranchGit({ daemonRegistry, machineId, cwd, signal, 
   }
 
   async function issuePolicy(grantTier) {
-    if (typeof daemonRegistry.issuePolicyEnvelope !== 'function') return undefined
-    try {
-      return await daemonRegistry.issuePolicyEnvelope({
-        machineId,
-        sessionId: sessionId || 'branch-switcher',
-        grantTier,
-        workspaceRoot: cwd || '/',
-        writePaths: grantTier === 'read_only' ? [] : [cwd || '/'],
-        allowNetwork: grantTier !== 'read_only',
-        nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
-        ttlMs: 30_000,
+    const signer = typeof daemonRegistry.signPolicyEnvelope === 'function'
+      ? daemonRegistry.signPolicyEnvelope.bind(daemonRegistry)
+      : (typeof daemonRegistry.issuePolicyEnvelope === 'function' ? daemonRegistry.issuePolicyEnvelope.bind(daemonRegistry) : null)
+    if (!signer) return undefined
+    if (!cwd || cwd === '/') {
+      throw Object.assign(new Error('Concrete workspaceRoot is required for remote branch Git RPC'), {
+        code: 'MISSING_WORKSPACE_ROOT',
       })
-    } catch {
-      return undefined
     }
+    return signer({
+      machineId,
+      sessionId: sessionId || 'branch-switcher',
+      grantTier,
+      workspaceRoot: cwd,
+      writePaths: grantTier === 'read_only' ? [] : [cwd],
+      allowNetwork: grantTier !== 'read_only',
+      nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+      ttlMs: 30_000,
+    })
   }
 
   async function callRpc(method, params, { timeoutMs = DEFAULT_TIMEOUT_MS, write = false } = {}) {
+    if (method === 'git.checkout') {
+      if (!isSafeGitRef(params?.branch)) throw new Error('Invalid branch name')
+      if (params?.startPoint !== undefined && params.startPoint !== '' && !isSafeGitRef(params.startPoint)) {
+        throw new Error('Invalid startPoint ref')
+      }
+    }
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    const policyEnvelope = await issuePolicy(write ? 'workspace_write' : 'read_only')
     if (typeof daemonRegistry.invoke === 'function') {
-      const raw = await daemonRegistry.invoke(machineId, method, params, { signal: timeout, timeoutMs })
+      const raw = await daemonRegistry.invoke(machineId, method, params, {
+        signal: timeout,
+        timeoutMs,
+        ...(policyEnvelope ? { policyEnvelope } : {}),
+      })
       return unwrapRpc(raw)
     }
     if (typeof daemonRegistry.dispatchRpc === 'function') {
@@ -241,7 +268,6 @@ export function createRemoteBranchGit({ daemonRegistry, machineId, cwd, signal, 
       } else {
         throw Object.assign(new Error(`Unsupported RPC method: ${method}`), { code: 'UNSUPPORTED_CAPABILITY' })
       }
-      const policyEnvelope = await issuePolicy(write ? 'workspace_write' : 'read_only')
       const response = await daemonRegistry.dispatchRpc(machineId, {
         requestId: randomUUID(),
         ...call,
@@ -328,6 +354,12 @@ export function createRemoteBranchGit({ daemonRegistry, machineId, cwd, signal, 
   }
 
   async function tryCheckoutBranch(branch, { create = false, startPoint } = {}) {
+    if (!isSafeGitRef(branch)) {
+      throw new Error('Invalid branch name')
+    }
+    if (startPoint !== undefined && startPoint !== null && startPoint !== '' && !isSafeGitRef(startPoint)) {
+      throw new Error('Invalid startPoint ref')
+    }
     if (typeof daemonRegistry.invoke !== 'function') return null
     try {
       const res = await callRpc('git.checkout', {

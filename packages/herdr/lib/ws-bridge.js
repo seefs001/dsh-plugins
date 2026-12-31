@@ -5,6 +5,14 @@ import { acceptWebSocket } from './ws-server.js'
 
 const HEARTBEAT_INTERVAL_MS = 25000
 const BIN_HEADER_BYTES = 5
+const MIN_TICKET_TTL_MS = 1_000
+const MAX_TICKET_TTL_MS = 300_000
+const DEFAULT_TICKET_TTL_MS = 60_000
+
+function clampTicketTtlMs(raw) {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return DEFAULT_TICKET_TTL_MS
+  return Math.min(MAX_TICKET_TTL_MS, Math.max(MIN_TICKET_TTL_MS, Math.floor(raw)))
+}
 
 export const ALLOWED_RPC_METHODS = new Set([
   'terminal.run',
@@ -69,6 +77,7 @@ function normalizeRpcResult(method, result) {
 export class HerdrWsBridge {
   #core
   #daemonPty
+  #resolveAuthEpoch
   #clients = new Set()
   #seenAttention = new Map()
   #disposed = false
@@ -81,6 +90,7 @@ export class HerdrWsBridge {
   constructor(coreClient, opts = {}) {
     this.#core = coreClient
     this.#daemonPty = opts?.daemonPty ?? null
+    this.#resolveAuthEpoch = typeof opts?.resolveAuthEpoch === 'function' ? opts.resolveAuthEpoch : null
     this.#onAttentionSeen = typeof opts?.onAttentionSeen === 'function' ? opts.onAttentionSeen : null
     this.#onCoreState = (_state, meta) => {
       if (meta?.fromEvent) return
@@ -109,7 +119,20 @@ export class HerdrWsBridge {
     return this.#daemonPty ? this.#daemonPty.mergeSnapshot(base) : base
   }
 
-  handleUpgrade(req, socket, head) {
+  #authEpochFor(peer) {
+    if (this.#resolveAuthEpoch) {
+      try {
+        const resolved = this.#resolveAuthEpoch(peer)
+        if (typeof resolved === 'number' && Number.isSafeInteger(resolved) && resolved >= 0) return resolved
+      } catch {}
+    }
+    if (typeof peer?.authEpoch === 'number' && Number.isSafeInteger(peer.authEpoch) && peer.authEpoch >= 0) {
+      return peer.authEpoch
+    }
+    return 0
+  }
+
+  handleUpgrade(req, socket, head, peer = null) {
     if (this.#disposed) {
       if (!socket.destroyed && !socket.writableEnded) {
         try { socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n') } catch {}
@@ -123,6 +146,7 @@ export class HerdrWsBridge {
 
     const client = {
       ws,
+      peer,
       alive: true,
       streams: new Map(),
       pendingAttaches: new Map(),
@@ -288,9 +312,17 @@ export class HerdrWsBridge {
       const safeParams = params && typeof params === 'object' ? { ...params } : {}
       const daemonPty = this.#daemonPty?.available ? this.#daemonPty : null
       if (method === 'pty.direct_attach') {
+        const ticketParams = {
+          terminal: safeParams.terminal ?? '',
+          machineId: safeParams.machineId ?? '',
+          ptyId: safeParams.ptyId ?? '',
+          clientSessionId: safeParams.clientSessionId ?? client.peer?.sessionId ?? '',
+          authEpoch: this.#authEpochFor(client.peer),
+          ttlMs: clampTicketTtlMs(safeParams.ttlMs),
+        }
         result = daemonPty
-          ? await daemonPty.issueDirectAttachTicket(safeParams)
-          : { ok: true, mode: 'hub_proxy', ticket: null, endpoints: [], fallback: { mode: 'hub_proxy', wsPath: '/api/herdr/ws', terminal: safeParams.terminal || '' }, reason: 'daemon_registry_unavailable' }
+          ? await daemonPty.issueDirectAttachTicket(ticketParams)
+          : { ok: true, mode: 'hub_proxy', ticket: null, endpoints: [], fallback: { mode: 'hub_proxy', wsPath: '/api/herdr/ws', terminal: ticketParams.terminal || '' }, reason: 'daemon_registry_unavailable' }
       } else if (method === 'core.start') {
         result = await this.#core.startServer()
       } else if (method === 'core.reconnect') {
@@ -400,8 +432,12 @@ export class HerdrWsBridge {
     let closedDuringAttach = false
     const isDaemonTarget = Boolean(this.#daemonPty?.available && this.#daemonPty.resolveTerminalTarget(msg.terminal))
     let directAttach = null
-    if (isDaemonTarget) {
-      directAttach = await this.#daemonPty.issueDirectAttachTicket({ terminal: msg.terminal }).catch(() => null)
+    if (isDaemonTarget && msg.observe !== true) {
+      directAttach = await this.#daemonPty.issueDirectAttachTicket({
+        terminal: msg.terminal,
+        clientSessionId: client.peer?.sessionId ?? '',
+        authEpoch: this.#authEpochFor(client.peer),
+      }).catch(() => null)
     }
     try {
       const attachFn = isDaemonTarget

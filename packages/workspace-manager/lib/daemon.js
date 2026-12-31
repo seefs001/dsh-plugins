@@ -261,21 +261,25 @@ function unwrapRpcResult(response) {
 }
 
 async function buildPolicyIfAvailable(registry, machineId, workspaceRoot, grantTier = 'read_only') {
-  if (typeof registry?.issuePolicyEnvelope !== 'function') return undefined
-  try {
-    return await registry.issuePolicyEnvelope({
-      machineId,
-      sessionId: 'workspace-manager',
-      grantTier,
-      workspaceRoot: workspaceRoot || '/',
-      writePaths: grantTier === 'read_only' ? [] : [workspaceRoot || '/'],
-      allowNetwork: false,
-      nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
-      ttlMs: 30_000,
+  const signer = typeof registry?.signPolicyEnvelope === 'function'
+    ? registry.signPolicyEnvelope.bind(registry)
+    : (typeof registry?.issuePolicyEnvelope === 'function' ? registry.issuePolicyEnvelope.bind(registry) : null)
+  if (!signer) return undefined
+  if (!workspaceRoot || workspaceRoot === '/') {
+    throw Object.assign(new Error('Concrete workspaceRoot is required to sign workspace-manager policy envelope'), {
+      code: 'MISSING_WORKSPACE_ROOT',
     })
-  } catch {
-    return undefined
   }
+  return signer({
+    machineId,
+    sessionId: 'workspace-manager',
+    grantTier,
+    workspaceRoot,
+    writePaths: grantTier === 'read_only' ? [] : [workspaceRoot],
+    allowNetwork: false,
+    nmemEnvScrub: { scrubKeys: ['NMEM_AGENT_ID'] },
+    ttlMs: 30_000,
+  })
 }
 
 function mapToDispatchCall(method, params) {
@@ -293,7 +297,7 @@ function mapToDispatchCall(method, params) {
     return {
       domain: 'subprocess',
       method: 'subprocess.exec',
-      params: { command: 'mkdir', args: ['-p', params.path], cwd: posix.dirname(params.path || '/') || '/', streamOutput: false },
+      params: { command: 'mkdir', args: ['-p', '--', params.path], cwd: posix.dirname(params.path || '/') || '/', streamOutput: false },
     }
   }
   if (method === 'git.probeFact') {
@@ -327,18 +331,19 @@ export async function invokeDaemon(registry, machineId, method, params = {}, opt
     throw Object.assign(new Error('Daemon registry unavailable'), { code: 'DAEMON_REGISTRY_UNAVAILABLE' })
   }
   const signal = options.signal ?? AbortSignal.timeout(options.timeoutMs ?? REMOTE_RPC_TIMEOUT_MS)
+  const grantTier = method === 'fs.mkdir' || method === 'worktree.remove' ? 'workspace_write' : 'read_only'
+  const workspaceRoot = params.repoPath ?? params.cwd ?? params.path ?? ''
+  const policyEnvelope = options.policyEnvelope ?? await buildPolicyIfAvailable(registry, machineId, workspaceRoot, grantTier)
   if (typeof registry.invoke === 'function') {
     const raw = await registry.invoke(machineId, method, params, {
       signal,
       ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}),
+      ...(policyEnvelope ? { policyEnvelope } : {}),
     })
     return unwrapRpcResult(raw)
   }
   if (typeof registry.dispatchRpc === 'function') {
     const call = mapToDispatchCall(method, params)
-    const grantTier = method === 'fs.mkdir' || method === 'worktree.remove' ? 'workspace_write' : 'read_only'
-    const workspaceRoot = params.repoPath ?? params.cwd ?? params.path ?? '/'
-    const policyEnvelope = options.policyEnvelope ?? await buildPolicyIfAvailable(registry, machineId, workspaceRoot, grantTier)
     const response = await registry.dispatchRpc(machineId, {
       requestId: randomUUID(),
       ...call,
