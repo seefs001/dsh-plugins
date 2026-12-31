@@ -14,13 +14,13 @@ English | [中文](README.zh.md)
 > [!IMPORTANT]
 > **This repository is archived and no longer actively maintained.**
 >
-> All active development has moved into **[seefs001/deepseek-harness](https://github.com/seefs001/deepseek-harness)**, where these capabilities ship directly without standalone plugin compatibility shims:
+> All active development has moved into **[Kora (seefs001/kora)](https://github.com/seefs001/kora)**, where these capabilities ship directly without standalone plugin compatibility shims:
 >
-> - **34 packages moved to `workbench/*`** and are bundled out of the box via `@deepseek-ai/dsh-workbench` in `seefs001/deepseek-harness`.
+> - **34 packages moved to `workbench/*`** and are bundled out of the box via `@deepseek-ai/dsh-workbench` in `seefs001/kora`.
 > - **6 packages merged into core packages**: `keep-awake` (`web-app`), `quote-jump` (`message-quotes`), `session-jump` (`ui-reference`), `subagent-model` (`tool-subagent`), `subagent-peek` (`ui-subagent`), and `tool-lens` (`ui-tool`).
 > - **3 packages retired**: `service-tier`, `ai-mascot`, and `recent-sessions` are no longer maintained as separate plugins.
 >
-> Existing code here remains available for historical reference only. For the latest updates, issues, and usage instructions, please visit [seefs001/deepseek-harness](https://github.com/seefs001/deepseek-harness).
+> Existing code here remains available for historical reference only. For the latest updates, issues, and usage instructions, please visit [Kora (seefs001/kora)](https://github.com/seefs001/kora).
 
 ## Overview
 

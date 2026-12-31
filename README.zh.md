@@ -14,13 +14,13 @@
 > [!IMPORTANT]
 > **本仓库已归档，不再继续活跃维护。**
 >
-> 所有后续开发已整体迁入 **[seefs001/deepseek-harness](https://github.com/seefs001/deepseek-harness)**，直接以单仓形态内置交付，不再单独维护外部插件及原版兼容层：
+> 所有后续开发已整体迁入 **[Kora（seefs001/kora）](https://github.com/seefs001/kora)**，直接以单仓形态内置交付，不再单独维护外部插件及原版兼容层：
 >
-> - **34 个插件迁入 `workbench/*`**：通过 `seefs001/deepseek-harness` 内置的 `@deepseek-ai/dsh-workbench` 开箱即用。
+> - **34 个插件迁入 `workbench/*`**：通过 `seefs001/kora` 内置的 `@deepseek-ai/dsh-workbench` 开箱即用。
 > - **6 个插件并入核心包**：`keep-awake`（`web-app`）、`quote-jump`（`message-quotes`）、`session-jump`（`ui-reference`）、`subagent-model`（`tool-subagent`）、`subagent-peek`（`ui-subagent`）、`tool-lens`（`ui-tool`）。
 > - **3 个插件停止独立维护**：`service-tier`、`ai-mascot`、`recent-sessions` 不再作为独立插件保留。
 >
-> 本仓库现有代码仅保留作历史参考。如需获取最新代码、功能更新与使用方式，请前往 [seefs001/deepseek-harness](https://github.com/seefs001/deepseek-harness)。
+> 本仓库现有代码仅保留作历史参考。如需获取最新代码、功能更新与使用方式，请前往 [Kora（seefs001/kora）](https://github.com/seefs001/kora)。
 
 ## 概览
 
